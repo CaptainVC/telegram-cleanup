@@ -1,16 +1,20 @@
-import os
-import json
-import time
 import argparse
+import asyncio
+import json
+import math
+import os
+import secrets
+import time
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from telethon import TelegramClient
-from telethon.errors import ChatAdminRequiredError, ChannelPrivateError, UserDeactivatedBanError
+from telethon import TelegramClient, utils
+from telethon.errors import FloodWaitError, RPCError
 from telethon.tl.functions.channels import LeaveChannelRequest
-from telethon.tl.functions.messages import GetDialogsRequest
-from telethon.tl.types import InputPeerEmpty
+from telethon.tl.functions.messages import DeleteChatUserRequest
+from telethon.tl.types import Channel, Chat, InputUserSelf
 
 from jinja2 import Environment, FileSystemLoader
 
@@ -25,6 +29,7 @@ DEFAULT_NEGATIVE = KEYWORDS['negative']
 @dataclass
 class ChatCandidate:
     id: int
+    peer_id: int
     title: str
     username: str
     kind: str
@@ -33,14 +38,15 @@ class ChatCandidate:
 
 
 def load_env():
-    # Minimal .env loader
-    if os.path.exists('.env'):
-        for line in open('.env', 'r', encoding='utf-8'):
-            line=line.strip()
-            if not line or line.startswith('#') or '=' not in line:
-                continue
-            k,v = line.split('=',1)
-            os.environ.setdefault(k.strip(), v.strip())
+    path = Path('.env')
+    if not path.exists():
+        return
+    with path.open(encoding='utf-8') as env_file:
+        for line in env_file:
+            key, sep, value = line.strip().partition('=')
+            key = key.strip()
+            if sep and key in {'TG_API_ID', 'TG_API_HASH', 'TG_BOT_TOKEN', 'TG_PHONE'}:
+                os.environ.setdefault(key, value.strip())
 
 
 def compute_score(title: str, username: str):
@@ -67,6 +73,17 @@ def compute_score(title: str, username: str):
     return score, sorted(set(reasons))
 
 
+def private_output_dir(subdir=None):
+    path = Path('out')
+    for directory in (path, path / subdir) if subdir else (path,):
+        if directory.is_symlink():
+            raise SystemExit(f'Refusing to use a symlink for private output: {directory}')
+        directory.mkdir(mode=0o700, exist_ok=True)
+        if os.name == 'posix':
+            directory.chmod(0o700)
+    return path / subdir if subdir else path
+
+
 def get_client():
     load_env()
     api_id = os.environ.get('TG_API_ID')
@@ -74,130 +91,177 @@ def get_client():
     if not api_id or not api_hash:
         raise SystemExit('Missing TG_API_ID or TG_API_HASH in .env')
 
-    session_dir = os.path.join('out', 'session')
-    os.makedirs(session_dir, exist_ok=True)
-    session_path = os.path.join(session_dir, 'telegram_cleanup')
+    session_file = private_output_dir('session') / 'telegram_cleanup.session'
+    for suffix in ('', '-journal', '-wal', '-shm'):
+        path = session_file.with_name(session_file.name + suffix)
+        if path.is_symlink():
+            raise SystemExit('Refusing to use a symlink for a Telegram session file.')
+        if os.name == 'posix' and path.is_file():
+            path.chmod(0o600)
+    client = TelegramClient(str(session_file), int(api_id), api_hash)
+    if os.name == 'posix' and session_file.is_file():
+        session_file.chmod(0o600)
+    return client
 
-    return TelegramClient(session_path, int(api_id), api_hash)
+
+def display_title(title):
+    clean = ''.join(
+        ' ' if unicodedata.category(char) in {'Cc', 'Cf', 'Zl', 'Zp'} else char
+        for char in title
+    )
+    return ' '.join(clean.split()) or 'Unknown'
+
+
+def can_leave_chat(entity):
+    if isinstance(entity, Chat):
+        return not (entity.left or entity.creator or entity.deactivated or entity.migrated_to)
+    return isinstance(entity, Channel) and not (entity.left or entity.creator)
+
+
+async def leave_chat(client, entity):
+    if isinstance(entity, Chat):
+        await client(DeleteChatUserRequest(entity.id, InputUserSelf()))
+    else:
+        await client(LeaveChannelRequest(entity))
 
 
 async def scan(limit=1000):
-    os.makedirs('out', exist_ok=True)
-
-    env = Environment(loader=FileSystemLoader('templates'), autoescape=True)
-    tpl = env.get_template('report.html.j2')
-
+    output_dir = private_output_dir()
+    tpl = Environment(loader=FileSystemLoader('templates'), autoescape=True).get_template('report.html.j2')
     candidates = []
     unavailable = []
 
     client = get_client()
-    await client.start()  # prompts for phone/OTP/2FA as needed
-
     try:
-        dialogs = await client.get_dialogs(limit=limit)
-        for d in dialogs:
-            ent = d.entity
-            title = getattr(ent, 'title', None) or getattr(ent, 'first_name', '') or 'Unknown'
-            username = getattr(ent, 'username', '') or ''
+        await client.start()
+        account = await client.get_me()
+        if account is None or account.bot:
+            raise SystemExit('Sign in with a personal Telegram account for the cleanup report.')
 
-            kind = 'unknown'
-            if d.is_channel:
-                kind = 'channel'
-            elif d.is_group:
-                kind = 'group'
-            elif d.is_user:
-                kind = 'user'
-
-            # only channels and groups
-            if kind not in ('channel','group'):
+        async for dialog in client.iter_dialogs(limit=limit, ignore_migrated=True):
+            if not (dialog.is_channel or dialog.is_group):
                 continue
-
-            try:
-                score, reasons = compute_score(title, username)
-                candidates.append(ChatCandidate(id=ent.id, title=title, username=username, kind=kind, score=score, reasons=reasons))
-            except Exception as e:
-                unavailable.append({'title': title, 'kind': kind, 'error': str(e)})
+            entity = dialog.entity
+            title = display_title(dialog.title or 'Unknown')
+            username = getattr(entity, 'username', '') or ''
+            kind = 'channel' if dialog.is_channel else 'group'
+            if not can_leave_chat(entity):
+                unavailable.append({'title': title, 'kind': kind, 'error': 'Unavailable to leave'})
+                continue
+            score, reasons = compute_score(title, username)
+            candidates.append(ChatCandidate(
+                id=entity.id, peer_id=utils.get_peer_id(entity), title=title,
+                username=username, kind=kind, score=score, reasons=reasons,
+            ))
     finally:
         await client.disconnect()
 
-    # sort high score first
-    items = sorted(candidates, key=lambda x: x.score, reverse=True)
-
-    out_json = {
-        'generated_at': datetime.now(timezone.utc).isoformat().replace('+00:00','Z'),
-        'items': [x.__dict__ for x in items],
+    items = sorted(candidates, key=lambda item: item.score, reverse=True)
+    report = {
+        'generated_at': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'),
+        'account_id': account.id,
+        'items': [item.__dict__ for item in items],
         'unavailable': unavailable,
     }
-
-    with open(os.path.join('out', 'candidates.json'), 'w', encoding='utf-8') as f:
-        json.dump(out_json, f, indent=2)
-
-    html = tpl.render(generated_at=out_json['generated_at'], items=[x.__dict__ for x in items], unavailable=unavailable)
-    with open(os.path.join('out', 'report.html'), 'w', encoding='utf-8') as f:
-        f.write(html)
-
+    with (output_dir / 'candidates.json').open('w', encoding='utf-8') as file:
+        json.dump(report, file, indent=2)
+    html = tpl.render(**report, script_nonce=secrets.token_urlsafe())
+    (output_dir / 'report.html').write_text(html, encoding='utf-8')
     print('Wrote out/report.html and out/candidates.json')
 
 
+def read_selection(selection_path):
+    try:
+        with open(selection_path, encoding='utf-8') as file:
+            selection = json.load(file)
+    except (OSError, ValueError) as error:
+        raise SystemExit('Could not read the selection JSON.') from error
+    if not isinstance(selection, dict) or selection.get('version') != 2:
+        raise SystemExit('Export a new selection from the current scan. Older reports lack exact chat IDs and an account ID.')
+    account_id = selection.get('account_id')
+    ids = selection.get('ids')
+    if type(account_id) is not int or account_id <= 0 or not isinstance(ids, list):
+        raise SystemExit('Invalid account or chat list in the selected report.')
+
+    peer_ids = {}
+    for value in ids:
+        if type(value) is not int and (
+            not isinstance(value, str) or not value.startswith('-') or not value[1:].isascii()
+            or not value[1:].isdecimal() or len(value) > 17
+        ):
+            raise SystemExit('Invalid chat ID in the selected report.')
+        peer_id = int(value)
+        if not -2**53 < peer_id < 0 or peer_id == -1_000_000_000_000:
+            raise SystemExit('Invalid group or channel ID in the selected report.')
+        peer_ids[peer_id] = None
+    return account_id, peer_ids
+
+
 async def apply(selection_path: str, dry_run=False, delay_s=3.0):
-    print(f"Loading selection from: {selection_path}")
-    sel = json.load(open(selection_path, 'r', encoding='utf-8'))
-    ids = set(sel.get('ids') or [])
+    if not math.isfinite(delay_s) or delay_s < 0:
+        raise SystemExit('Delay must be a finite nonnegative number.')
+    account_id, ids = read_selection(selection_path)
     if not ids:
-        print('No ids selected.')
+        print('No chats selected.')
         return
 
-    os.makedirs(os.path.join('out','runs'), exist_ok=True)
-    runlog = {'ts': datetime.now(timezone.utc).isoformat().replace('+00:00','Z'), 'dry_run': dry_run, 'left': [], 'failed': []}
-
+    log_dir = private_output_dir('runs')
+    runlog = {
+        'ts': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'),
+        'dry_run': dry_run, 'left': [], 'failed': [],
+    }
     client = get_client()
-    await client.start()
-
     try:
-        dialogs = await client.get_dialogs(limit=5000)
-        id_to_dialog = {d.entity.id: d for d in dialogs if getattr(d, 'entity', None)}
+        await client.start()
+        account = await client.get_me()
+        if account is None or account.bot or account.id != account_id:
+            raise SystemExit('This selection was exported for a different Telegram account. Scan again with this account.')
 
-        get_order = 0
-        total = len(ids)
-        for chat_id in ids:
-            get_order += 1
-            print(f"[{get_order}/ {total}] Processing chat_id={chat_id} ...")
-            d = id_to_dialog.get(int(chat_id))
-            if not d:
-                runlog['failed'].append({'id': chat_id, 'error': 'not found in dialogs'})
+        targets = {}
+        async for dialog in client.iter_dialogs(ignore_migrated=True):
+            entity = dialog.entity
+            if not can_leave_chat(entity):
                 continue
+            peer_id = utils.get_peer_id(entity)
+            if peer_id in ids:
+                targets[peer_id] = entity
+                if len(targets) == len(ids):
+                    break
 
-            ent = d.entity
-            title = getattr(ent, 'title', None) or getattr(ent, 'first_name', '') or str(chat_id)
-
+        for index, peer_id in enumerate(ids, start=1):
+            entity = targets.get(peer_id)
+            if entity is None:
+                runlog['failed'].append({'id': peer_id, 'error': 'Chat membership is unavailable'})
+                continue
+            title = display_title(entity.title)
+            print(f'[{index}/{len(ids)}] {title} (id={peer_id})')
+            if dry_run:
+                runlog['left'].append({'id': peer_id, 'title': title, 'dry_run': True})
+                continue
             try:
-                if dry_run:
-                    print(f"DRY-RUN: would leave {title} (id={chat_id})")
-                    runlog['left'].append({'id': chat_id, 'title': title, 'dry_run': True})
-                    continue
-
-                await client(LeaveChannelRequest(ent))
-                print(f"LEFT: {title} (id={chat_id})")
-                runlog['left'].append({'id': chat_id, 'title': title})
-                time.sleep(delay_s)
-            except (ChatAdminRequiredError, ChannelPrivateError, UserDeactivatedBanError) as e:
-                print(f"FAILED: {title} (id={chat_id}) => {e}")
-                runlog['failed'].append({'id': chat_id, 'title': title, 'error': str(e)})
-            except Exception as e:
-                runlog['failed'].append({'id': chat_id, 'title': title, 'error': str(e)})
+                await leave_chat(client, entity)
+            except FloodWaitError as error:
+                runlog['failed'].append({'id': peer_id, 'error': f'Telegram rate limit: wait {error.seconds} seconds'})
+                break
+            except RPCError as error:
+                runlog['failed'].append({'id': peer_id, 'error': type(error).__name__})
+            except OSError:
+                runlog['failed'].append({'id': peer_id, 'error': 'Connection lost. Scan again before retrying.'})
+                break
+            else:
+                runlog['left'].append({'id': peer_id, 'title': title})
+                if index < len(ids):
+                    await asyncio.sleep(delay_s)
     finally:
         await client.disconnect()
 
-    out_path = os.path.join('out','runs', f"run_{int(time.time())}.json")
-    with open(out_path, 'w', encoding='utf-8') as f:
-        json.dump(runlog, f, indent=2)
-
+    out_path = log_dir / f'run_{time.time_ns()}.json'
+    with out_path.open('w', encoding='utf-8') as file:
+        json.dump(runlog, file, indent=2)
     print('Done. Log:', out_path)
 
 
 def main():
-    import asyncio
-
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest='cmd', required=True)
 

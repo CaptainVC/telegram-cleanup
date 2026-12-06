@@ -5,8 +5,10 @@ __pycache__/
 
 # secrets
 .env
+.env.*
+!.env.example
 *.session
-*.session-journal
+*.session-*
 
 # outputs
 out/

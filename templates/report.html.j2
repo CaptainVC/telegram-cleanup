@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{{ script_nonce }}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"/>
   <title>Telegram Cleanup Report</title>
   <style>
     body{font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;margin:18px;background:#0b1020;color:#e6eaf2}
@@ -28,7 +29,8 @@
     <div><label class="muted">Search</label><br/><input id="q" placeholder="type to filter..."/></div>
     <div><label class="muted">Min score</label><br/><input id="min" type="number" value="60" style="width:90px"/></div>
     <div style="flex:1"></div>
-    <button onclick="exportSelection()">Export selection.json</button>
+    <span id="selection-count" aria-live="polite"></span>
+    <button id="export" type="button">Export selection.json</button>
   </div>
 
   <div class="card">
@@ -46,7 +48,7 @@
       <tbody>
       {% for it in items %}
         <tr data-name="{{ (it.title or '')|lower }}" data-score="{{ it.score }}">
-          <td><input type="checkbox" class="sel" data-id="{{ it.id }}"/></td>
+          <td><input type="checkbox" class="sel" data-id="{{ it.peer_id }}"/></td>
           <td>
             <div><b>{{ it.title }}</b></div>
             <div class="muted">{{ it.username or '' }}</div>
@@ -87,7 +89,7 @@
   </div>
   {% endif %}
 
-<script>
+<script nonce="{{ script_nonce }}">
 function applyFilter(){
   const q=document.getElementById('q').value.toLowerCase();
   const min=Number(document.getElementById('min').value||0);
@@ -97,15 +99,25 @@ function applyFilter(){
     const ok = score>=min && (!q || name.includes(q));
     tr.style.display = ok ? '' : 'none';
   }
+  updateSelectionCount();
 }
 
 document.getElementById('q').addEventListener('input', applyFilter);
 document.getElementById('min').addEventListener('input', applyFilter);
+document.getElementById('tbl').addEventListener('change', updateSelectionCount);
+document.getElementById('export').addEventListener('click', exportSelection);
 applyFilter();
+
+function updateSelectionCount(){
+  const selected = [...document.querySelectorAll('.sel:checked')];
+  const hidden = selected.filter(input => input.closest('tr').style.display === 'none').length;
+  document.getElementById('selection-count').textContent =
+    selected.length + ' selected' + (hidden ? ' (' + hidden + ' hidden by filters)' : '');
+}
 
 function exportSelection(){
   const ids=[...document.querySelectorAll('.sel:checked')].map(x=>x.getAttribute('data-id'));
-  const blob=new Blob([JSON.stringify({ids},null,2)],{type:'application/json'});
+  const blob=new Blob([JSON.stringify({version: 2, account_id: {{ account_id|tojson }}, ids}, null, 2)],{type:'application/json'});
   const a=document.createElement('a');
   a.href=URL.createObjectURL(blob);
   a.download='selection.json';

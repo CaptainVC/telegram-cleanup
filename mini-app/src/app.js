@@ -1,6 +1,9 @@
 import { MemoryStorage, TelegramClient } from "@mtcute/web";
 import { scanChats } from "./scan.js";
-import { forgetSavedSession, minimumPasswordLength, readSavedSession, saveSession, unlockSession } from "./saved-session.js";
+import {
+  encryptSession, forgetSavedSession, minimumPasswordLength, readSavedSession, storageKey,
+  storeSavedSession, unlockSession,
+} from "./saved-session.js";
 
 const element = (id) => document.getElementById(id);
 const credentials = element("credentials");
@@ -29,6 +32,10 @@ let candidates = [];
 let unavailable = [];
 let confirmedCandidates = [];
 let busy = false;
+let revision = 0;
+let hiddenSince;
+let lockTimer;
+const backgroundLockMs = 60_000;
 
 function setBusy(value) {
   busy = value;
@@ -58,6 +65,9 @@ function showPrompt(step, text) {
 
 async function clearClient() {
   const current = client;
+  revision++;
+  clearTimeout(lockTimer);
+  hiddenSince = undefined;
   client = undefined;
   auth = undefined;
   activeRecord = undefined;
@@ -69,16 +79,16 @@ async function clearClient() {
 }
 
 async function resetSignIn(text) {
-  try {
-    await clearClient();
-  } finally {
-    showSignedOut(text);
-  }
+  const closed = clearClient();
+  showSignedOut(text);
+  await closed;
 }
 
 function showSignedOut(text) {
   candidates = [];
   confirmedCandidates = [];
+  if (confirmDialog.open) confirmDialog.close("cancel");
+  element("confirmation-list").replaceChildren();
   unavailable = [];
   matches.replaceChildren();
   unavailableList.replaceChildren();
@@ -114,6 +124,7 @@ function showConnected() {
   remember.open = false;
   lockButton.hidden = !activeRecord;
   status.textContent = "Connected. Tap Scan chats when you’re ready.";
+  if (document.hidden) startBackgroundTimer();
 }
 
 function describeError(error, message) {
@@ -143,11 +154,13 @@ credentials.addEventListener("submit", async (event) => {
 
   setBusy(true);
   status.textContent = "Requesting a login code from Telegram…";
+  const attempt = revision;
   try {
     client = createClient(apiId, apiHash);
     auth = { phone };
     credentials.reset();
     const sentCode = await client.sendCode({ phone });
+    if (attempt !== revision) return;
     if (!sentCode.phoneCodeHash) {
       await resetSignIn("This app needs an existing Telegram account that can receive a standard login code.");
       return;
@@ -160,6 +173,7 @@ credentials.addEventListener("submit", async (event) => {
     auth.codeUsesText = ["sms_word", "sms_phrase"].includes(sentCode.type);
     showPrompt("code", "If the code arrives in a Telegram message, minimize this Mini App to read it, then reopen the minimized app.");
   } catch (error) {
+    if (attempt !== revision) return;
     if (error?.text === "SESSION_PASSWORD_NEEDED" && auth) {
       showPrompt("password", "Enter your Telegram two-step verification password.");
     } else {
@@ -176,6 +190,7 @@ prompt.addEventListener("submit", async (event) => {
   if (busy || !auth || !client) return;
 
   const step = auth.step;
+  const attempt = revision;
   const value = answer.value;
   prompt.reset();
   setBusy(true);
@@ -186,9 +201,11 @@ prompt.addEventListener("submit", async (event) => {
     } else {
       await client.checkPassword(value);
     }
+    if (attempt !== revision) return;
     auth = undefined;
     showConnected();
   } catch (error) {
+    if (attempt !== revision) return;
     if (error?.text === "SESSION_PASSWORD_NEEDED") {
       showPrompt("password", "Enter your Telegram two-step verification password.");
     } else if (error?.text === "PHONE_CODE_INVALID" || error?.text === "PASSWORD_HASH_INVALID") {
@@ -223,15 +240,24 @@ protect.addEventListener("submit", async (event) => {
 
   setBusy(true);
   status.textContent = "Encrypting your sign-in…";
+  const current = client;
   try {
-    const { id: apiId, hash: apiHash } = await client.getApiCredentials();
-    const session = await client.exportSession();
-    await saveSession(password, { apiId, apiHash, session });
-    activeRecord = readSavedSession();
+    const { id: apiId, hash: apiHash } = await current.getApiCredentials();
+    const session = await current.exportSession();
+    const record = await encryptSession(password, { apiId, apiHash, session });
+    if (client !== current) return;
+    if (readSavedSession() !== null) {
+      status.textContent = "Another tab already saved a sign-in. Lock or close this tab before using it.";
+      return;
+    }
+    storeSavedSession(record);
+    activeRecord = record;
     showConnected();
     status.textContent = "Encrypted sign-in saved in this browser.";
   } catch {
-    status.textContent = "Couldn’t save the sign-in on this device. You can still scan now.";
+    if (client === current) {
+      status.textContent = "Couldn’t save the sign-in on this device. You can still scan now.";
+    }
   } finally {
     setBusy(false);
   }
@@ -250,23 +276,36 @@ unlock.addEventListener("submit", async (event) => {
 
   setBusy(true);
   status.textContent = "Unlocking your sign-in…";
+  const attempt = revision;
   try {
     const { apiId, apiHash, session } = await unlockSession(password, record);
-    client = createClient(apiId, apiHash);
-    await client.importSession(session);
-    await client.getMe();
+    if (attempt !== revision) return;
+    if (readSavedSession() !== record) {
+      showSignedOut("The saved sign-in changed in another tab.");
+      return;
+    }
+    const current = createClient(apiId, apiHash);
+    client = current;
+    await current.importSession(session);
+    if (client !== current) return;
+    await current.getMe();
+    if (client !== current) return;
+    if (readSavedSession() !== record) {
+      await resetSignIn("The saved sign-in changed in another tab.");
+      return;
+    }
     activeRecord = record;
     showConnected();
   } catch (error) {
+    if (attempt !== revision) return;
     const decrypted = Boolean(client);
-    await clearClient();
     const expired = ["AUTH_KEY_UNREGISTERED", "AUTH_KEY_DUPLICATED", "SESSION_REVOKED", "SESSION_EXPIRED"].includes(error?.text);
     const message = expired
       ? "Telegram no longer accepts this session. Remove the saved sign-in below to connect again."
       : describeError(error, decrypted
         ? "Couldn’t verify this session with Telegram. Try again."
         : "Couldn’t unlock. Check your Bitwarden password.");
-    showSignedOut(message);
+    await resetSignIn(message);
   } finally {
     setBusy(false);
   }
@@ -367,6 +406,7 @@ scanButton.addEventListener("click", async () => {
       status.textContent = "Telegram didn’t provide enough info to continue the scan. Showing the results found so far.";
     }
   } catch (error) {
+    if (client !== current) return;
     candidates = [];
     unavailable = [];
     renderMatches();
@@ -417,9 +457,11 @@ confirmDialog.addEventListener("close", async () => {
       status.textContent = "Leaving chats (" + (index + 1) + "/" + batch.length + ")…";
       try {
         await current.leaveChat(chat.id);
+        if (client !== current) return;
         left++;
         appendListItem(results, "Left " + chat.label);
       } catch (error) {
+        if (client !== current) return;
         const blocked = {
           USER_NOT_PARTICIPANT: "You’re no longer a member",
           CHANNEL_PRIVATE: "Banned, private, or otherwise inaccessible",
@@ -456,22 +498,29 @@ confirmDialog.addEventListener("close", async () => {
 signOutButton.addEventListener("click", async () => {
   if (busy || !client) return;
   setBusy(true);
-  let message = "Signed out.";
+  let storageMessage = "";
   const record = activeRecord;
+  if (record && readSavedSession() === record) {
+    try {
+      forgetSavedSession();
+    } catch {
+      storageMessage = " The encrypted sign-in could not be removed. Clear this site’s data to delete it.";
+    }
+  }
+
+  let message = "Signed out.";
+  let timer;
   try {
-    await client.logOut();
+    await Promise.race([
+      client.logOut(),
+      new Promise((_, reject) => { timer = setTimeout(reject, 10_000); }),
+    ]);
   } catch {
     message = "Signed out on this device. Revoke this session under Telegram Settings → Devices if it is still listed.";
   } finally {
+    clearTimeout(timer);
     try {
-      if (record && readSavedSession() === record) {
-        try {
-          forgetSavedSession();
-        } catch {
-          message += " The encrypted sign-in could not be removed. Clear this site’s data to delete it.";
-        }
-      }
-      await resetSignIn(message);
+      await resetSignIn(message + storageMessage);
     } finally {
       setBusy(false);
     }
@@ -479,6 +528,34 @@ signOutButton.addEventListener("click", async () => {
 });
 
 showSignedOut("");
+
+function lockAfterBackground() {
+  if (hiddenSince === undefined || Date.now() - hiddenSince < backgroundLockMs) return;
+  void resetSignIn("Locked after the Mini App was in the background.");
+}
+
+function startBackgroundTimer() {
+  if (hiddenSince !== undefined) return;
+  hiddenSince = Date.now();
+  lockTimer = setTimeout(lockAfterBackground, backgroundLockMs);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    if (client && !element("cleanup").hidden) startBackgroundTimer();
+  } else {
+    lockAfterBackground();
+    clearTimeout(lockTimer);
+    hiddenSince = undefined;
+  }
+});
+
+window.addEventListener("storage", (event) => {
+  if ((event.key === storageKey || event.key === null) &&
+      activeRecord && readSavedSession() !== activeRecord) {
+    void resetSignIn("Locked because the saved sign-in changed in another tab.");
+  }
+});
 
 window.addEventListener("pagehide", () => {
   void clearClient();
