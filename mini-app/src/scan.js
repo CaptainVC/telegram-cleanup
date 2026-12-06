@@ -58,6 +58,17 @@ function indexActivity(messages) {
   return dates;
 }
 
+function deletionTarget(dialog, entity) {
+  const peer = dialog.peer;
+  if (peer._ === "peerChat") return { _: "inputPeerChat", chatId: peer.chatId };
+  if (peer._ === "peerChannel" &&
+      (!Number.isInteger(dialog.topMessage) || dialog.topMessage <= 0 || entity?.monoforum || entity?._ === "community")) {
+    return null;
+  }
+  if (entity?.self) return null;
+  return paginationPeer(peer, entity);
+}
+
 function findNextOffset(dialogs, peers, dates) {
   for (let index = dialogs.length - 1; index >= 0; index--) {
     const dialog = dialogs[index];
@@ -149,11 +160,17 @@ export async function scanChats(client) {
       );
       if (latest) knownActivity.set(id, latest);
       const lastActivity = latest && latest <= cutoff ? latest : null;
+      const entity = peers.get(id);
       const chat = dialog.peer._ === "peerUser"
-        ? reviewDirectChat(id, peers.get(id), lastActivity)
-        : reviewChat(dialog, id, peers.get(id), lastActivity);
-      if (chat) reviewed.set(id, chat);
-      else reviewed.delete(id);
+        ? reviewDirectChat(id, entity, lastActivity)
+        : reviewChat(dialog, id, entity, lastActivity);
+      if (chat) {
+        reviewed.set(id, {
+          ...chat, deletePeer: deletionTarget(dialog, entity), topMessage: dialog.topMessage,
+        });
+      } else {
+        reviewed.delete(id);
+      }
     }
     if (page._ !== "messages.dialogsSlice" || !dialogs.length) break;
     const next = findNextOffset(dialogs, peers, dates);
