@@ -5,17 +5,14 @@ import logging
 import os
 import secrets
 import time
-import unicodedata
 from dataclasses import dataclass
 
 from telethon import TelegramClient, events
 from telethon.errors import FloodWaitError, RPCError
 from telethon.sessions import MemorySession
-from telethon.tl.functions.channels import LeaveChannelRequest
-from telethon.tl.functions.messages import DeleteChatUserRequest
-from telethon.tl.types import Channel, Chat, InputUserSelf
+from telethon.tl.types import Channel, Chat
 
-from tg_cleanup import compute_score, get_client, load_env
+from tg_cleanup import can_leave_chat, compute_score, display_title, get_client, leave_chat, load_env
 
 PAGE_SIZE = 10
 SCAN_LIMIT = 2000
@@ -117,17 +114,13 @@ class CleanupBot:
         candidates = []
         async for dialog in self.user.iter_dialogs(limit=SCAN_LIMIT, ignore_migrated=True):
             entity = dialog.entity
-            if not isinstance(entity, (Channel, Chat)) or entity.left or entity.creator:
-                continue
-            if isinstance(entity, Chat) and entity.deactivated:
+            if not can_leave_chat(entity):
                 continue
             title = dialog.title or "Unknown"
             username = getattr(entity, "username", None) or ""
             score, reasons = compute_score(title, username)
             if score > 0:
-                label = " ".join(title.split())
-                label = "".join(char for char in label if unicodedata.category(char) != "Cf")[:100]
-                label = label or "Unknown"
+                label = display_title(title)[:100]
                 if username:
                     label += f" (@{username[:40]})"
                 candidates.append(Candidate(entity, label, score, reasons))
@@ -142,12 +135,8 @@ class CleanupBot:
         for index, candidate in enumerate(candidates):
             if index:
                 await asyncio.sleep(3)
-            entity = candidate.entity
             try:
-                if isinstance(entity, Chat):
-                    await self.user(DeleteChatUserRequest(entity.id, InputUserSelf()))
-                else:
-                    await self.user(LeaveChannelRequest(entity))
+                await leave_chat(self.user, candidate.entity)
             except FloodWaitError as error:
                 lines.append(f"Stopped at {candidate.title}. Telegram asked you to wait {error.seconds} seconds.")
                 lines.append(f"Unconfirmed chats: {len(candidates) - index}.")

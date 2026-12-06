@@ -3,14 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' wss://*.web.telegram.org; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' wss://*.web.telegram.org; img-src 'self'; worker-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
   <title>Telegram cleanup</title>
   <link rel="stylesheet" href="./src/style.css">
-  <script type="module" src="./src/app.js"></script>
+  <script type="module" src="./src/boot.js"></script>
 </head>
 <body>
-  <main>
+  <p id="boot-status" role="status" hidden></p>
+  <main id="app" hidden>
     <header>
       <h1>Telegram cleanup</h1>
       <p>Review spam and trading matches, and check for unavailable chats.</p>
@@ -91,8 +92,8 @@
       </div>
     </section>
 
-    <noscript>Enable JavaScript to run the cleanup on this device.</noscript>
   </main>
+  <noscript>Enable JavaScript to run the cleanup on this device.</noscript>
 
   <dialog id="confirm" aria-labelledby="confirm-title">
     <h2 id="confirm-title">Leave selected chats?</h2>

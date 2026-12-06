@@ -1,4 +1,4 @@
-const storageKey = "telegram-cleanup-encrypted-session";
+export const storageKey = "telegram-cleanup-encrypted-session";
 const version = 1;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -34,7 +34,7 @@ export function readSavedSession() {
   }
 }
 
-export async function saveSession(password, data) {
+export async function encryptSession(password, data) {
   if (password.length < minimumPasswordLength) throw new Error("Short unlock password");
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -42,9 +42,9 @@ export async function saveSession(password, data) {
   const ciphertext = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv, additionalData }, key, encoder.encode(JSON.stringify(data)),
   );
-  localStorage.setItem(storageKey, JSON.stringify({
+  return JSON.stringify({
     version, salt: encode(salt), iv: encode(iv), ciphertext: encode(new Uint8Array(ciphertext)),
-  }));
+  });
 }
 
 export async function unlockSession(password, record) {
@@ -65,6 +65,10 @@ export async function unlockSession(password, record) {
     throw new Error("Invalid saved sign-in");
   }
   return data;
+}
+
+export function storeSavedSession(record) {
+  localStorage.setItem(storageKey, record);
 }
 
 export function forgetSavedSession() {

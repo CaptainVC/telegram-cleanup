@@ -16,6 +16,8 @@ Local utility to detect “trading-related” Telegram channels/groups and help 
 
 ```powershell
 cd D:\Files\TelegramCleanup
+New-Item -ItemType Directory -Force out
+docker compose build
 docker compose run --rm telegram-cleanup python tg_cleanup.py scan
 ```
 
@@ -59,14 +61,20 @@ Outputs:
 - `out/candidates.json`
 
 ### 5) Review + apply
-Open `out/report.html`, select chats to leave, export `out/selection.json`, then:
+Open `out/report.html`, select chats to leave, and export `out/selection.json`.
+Run `python tg_cleanup.py apply out/selection.json --dry-run` to check the
+selection first. The export is valid for the Telegram account that scanned the
+chats. If you have a selection from an older report, rescan and export it again.
+
+To apply the reviewed selection:
 ```powershell
 python tg_cleanup.py apply out/selection.json
 ```
 
 ## Notes
 - No secrets are committed.
-- Session files and outputs are ignored by git.
+- Git ignores session files and scan outputs. On systems with POSIX permissions,
+  the tool restricts access to its output directories and session files.
 
 ## License
 MIT
@@ -82,7 +90,7 @@ There are **two different things** involved:
 - Phone number + OTP code (and 2FA password if enabled) are used to sign into your **Telegram user account**.
 - After the first successful login, Telethon stores a local session file under:
   - `out/session/telegram_cleanup.session`
-- Because the project directory is mounted into Docker, the session persists on your machine and future runs should not ask for OTP again.
+- Docker mounts the local `out/` directory, so the session stays on your machine for future runs.
 
 > `.env` does **not** replace OTP/2FA. It only provides the API app credentials.
 
@@ -165,12 +173,15 @@ and use it for **Unlock** on later visits. Use iOS AutoFill if offered, or paste
 the unlock password from Bitwarden. Use a separate password from your Bitwarden
 master password and Telegram two-step verification password.
 
-**Lock** clears the active session from memory. **Sign out** also requests
-revocation from Telegram and removes the encrypted copy. If you forget the
+**Lock** clears the active session from memory. The app also locks after a
+minute in the background when your browser reports that it was hidden. This
+doesn’t interrupt the initial Telegram login-code prompt. **Sign out** removes
+the encrypted copy and requests revocation from Telegram. If you forget the
 unlock password, remove the saved sign-in and revoke the old session under
 **Telegram → Settings → Devices**. Clearing site data or changing sites can
 also require a fresh sign-in. Use only a deployment whose code and updates
-you control.
+you control. The Mini App requires a top-level view, such as the iPhone Telegram
+app or Safari.
 
 ### One-time setup
 

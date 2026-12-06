@@ -2,14 +2,11 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-# system deps (minimal)
-RUN pip install --no-cache-dir --upgrade pip
-
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-# copy code (runtime can also mount over /app)
-COPY . /app
+COPY keywords.json tg_cleanup.py tg_cleanup_bot.py /app/
+COPY templates/ /app/templates/
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
