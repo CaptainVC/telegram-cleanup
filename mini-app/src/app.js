@@ -17,14 +17,16 @@ const scanButton = element("scan");
 const signOutButton = element("sign-out");
 const review = element("review");
 const matches = element("matches");
+const unavailableList = element("unavailable-chats");
+const selectAll = element("select-all");
 const reviewButton = element("review-selected");
 const confirmDialog = element("confirm");
-const selectionLimit = 10;
 
 let client;
 let auth;
 let activeRecord;
 let candidates = [];
+let unavailable = [];
 let confirmedCandidates = [];
 let busy = false;
 
@@ -77,7 +79,10 @@ async function resetSignIn(text) {
 function showSignedOut(text) {
   candidates = [];
   confirmedCandidates = [];
+  unavailable = [];
   matches.replaceChildren();
+  unavailableList.replaceChildren();
+  element("unavailable").hidden = true;
   results.replaceChildren();
   results.hidden = true;
   review.hidden = true;
@@ -122,9 +127,17 @@ credentials.addEventListener("submit", async (event) => {
 
   const apiId = Number(element("api-id").value);
   const apiHash = element("api-hash").value.trim();
-  const phone = element("phone").value.replace(/[\s()-]/g, "");
-  if (!Number.isSafeInteger(apiId) || apiId < 1 || apiId > 2147483647 || !/^\+[1-9]\d{6,14}$/.test(phone)) {
-    status.textContent = "Check the API ID and enter your phone number with its country code.";
+  const number = element("phone").value.replace(/[\s()-]/g, "");
+  const code = element("country-code").value.trim().replace(/^\+/, "");
+  const nationalNumber = code === "91" && /^0\d{10}$/.test(number) ? number.slice(1) : number;
+  const internationalNumber = number.startsWith("+");
+  const phone = internationalNumber ? number : "+" + code + nationalNumber;
+  if (!Number.isSafeInteger(apiId) || apiId < 1 || apiId > 2147483647) {
+    status.textContent = "Enter a valid Telegram API ID.";
+    return;
+  }
+  if ((!internationalNumber && !/^[1-9]\d{0,2}$/.test(code)) || !/^\+[1-9]\d{6,14}$/.test(phone)) {
+    status.textContent = "Check the country code and phone number.";
     return;
   }
 
@@ -285,11 +298,13 @@ function selectedChats() {
 
 function updateSelection() {
   const count = selectedChats().length;
-  reviewButton.disabled = busy || count === 0 || count > selectionLimit;
+  reviewButton.disabled = busy || count === 0;
+  selectAll.disabled = busy || candidates.length === 0;
+  selectAll.textContent = count > 0 && count === candidates.length ? "Clear selection" : "Select all";
   reviewButton.textContent = count === 0 ? "Review selected chats" : "Review " + count + " selected";
 }
 
-function renderMatches() {
+function renderMatches(selected = new Set()) {
   matches.replaceChildren();
   for (const [index, chat] of candidates.entries()) {
     const item = document.createElement("li");
@@ -297,6 +312,8 @@ function renderMatches() {
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
     checkbox.value = index;
+    checkbox.checked = selected.has(chat.id);
+    checkbox.disabled = busy;
     const details = document.createElement("span");
     const title = document.createElement("bdi");
     title.textContent = chat.label;
@@ -312,13 +329,20 @@ function renderMatches() {
   updateSelection();
 }
 
-matches.addEventListener("change", (event) => {
-  if (selectedChats().length > selectionLimit) {
-    event.target.checked = false;
-    status.textContent = "Choose up to " + selectionLimit + " chats at a time.";
-  } else {
-    status.textContent = "";
+function renderUnavailable() {
+  unavailableList.replaceChildren();
+  for (const chat of unavailable) {
+    appendListItem(unavailableList, chat.label + " · " + chat.blocked);
   }
+  element("unavailable-count").textContent = "Unavailable chats (" + unavailable.length + ")";
+  element("unavailable").hidden = unavailable.length === 0;
+}
+
+matches.addEventListener("change", updateSelection);
+
+selectAll.addEventListener("click", () => {
+  const select = selectedChats().length !== candidates.length;
+  for (const checkbox of matches.querySelectorAll("input")) checkbox.checked = select;
   updateSelection();
 });
 
@@ -328,14 +352,25 @@ scanButton.addEventListener("click", async () => {
   results.replaceChildren();
   results.hidden = true;
   review.hidden = true;
-  status.textContent = "Scanning up to 2,000 dialogs…";
+  element("unavailable").hidden = true;
+  status.textContent = "Scanning your chats, including archived chats…";
+  const current = client;
   try {
-    candidates = await scanChats(client);
+    const scan = await scanChats(current);
+    if (client !== current) return;
+    candidates = scan.matches;
+    unavailable = scan.unavailable;
     renderMatches();
-    status.textContent = candidates.length ? "" : "No matches in the chats scanned.";
+    renderUnavailable();
+    status.textContent = candidates.length || unavailable.length ? "" : "No matches or unavailable chats found.";
+    if (scan.incomplete) {
+      status.textContent = "Telegram didn’t provide enough info to continue the scan. Showing the results found so far.";
+    }
   } catch (error) {
     candidates = [];
-    matches.replaceChildren();
+    unavailable = [];
+    renderMatches();
+    renderUnavailable();
     status.textContent = describeError(error, "The scan failed. Try again or sign out and reconnect.");
   } finally {
     setBusy(false);
@@ -354,6 +389,8 @@ reviewButton.addEventListener("click", () => {
   confirmedCandidates = selectedChats();
   const list = element("confirmation-list");
   list.replaceChildren();
+  element("confirm-title").textContent = "Leave " + confirmedCandidates.length +
+    (confirmedCandidates.length === 1 ? " chat?" : " chats?");
   for (const chat of confirmedCandidates) appendListItem(list, chat.label);
   confirmDialog.returnValue = "cancel";
   confirmDialog.showModal();
@@ -368,23 +405,49 @@ confirmDialog.addEventListener("close", async () => {
   setBusy(true);
   results.replaceChildren();
   results.hidden = false;
+  const current = client;
+  const pending = new Set(batch.map((chat) => chat.id));
+  const processed = new Set();
   let left = 0;
+  let moved = 0;
+  let stopped = "";
   try {
     for (const [index, chat] of batch.entries()) {
+      if (client !== current) return;
       status.textContent = "Leaving chats (" + (index + 1) + "/" + batch.length + ")…";
       try {
-        await client.leaveChat(chat.id);
-        candidates = candidates.filter((candidate) => candidate.id !== chat.id);
+        await current.leaveChat(chat.id);
         left++;
         appendListItem(results, "Left " + chat.label);
       } catch (error) {
-        appendListItem(results, "Couldn’t confirm leaving " + chat.label + ". " + describeError(error, "Scan again before retrying."));
-        if (!["USER_CREATOR", "CHAT_ADMIN_REQUIRED"].includes(error?.text)) break;
+        const blocked = {
+          USER_NOT_PARTICIPANT: "You’re no longer a member",
+          CHANNEL_PRIVATE: "Banned, private, or otherwise inaccessible",
+          CHANNEL_INVALID: "Channel unavailable",
+          CHAT_ID_INVALID: "Group unavailable",
+          USER_CREATOR: "You own this chat",
+          CHAT_ADMIN_REQUIRED: "Telegram denied leaving this chat",
+        }[error?.text];
+        if (!blocked) {
+          stopped = describeError(error, "The batch paused after a Telegram error. Scan again before retrying.");
+          appendListItem(results, "Couldn’t confirm leaving " + chat.label + ". " + stopped);
+          break;
+        }
+        unavailable.push({ ...chat, blocked });
+        appendListItem(results, chat.label + " · " + blocked);
+        moved++;
       }
+      processed.add(chat.id);
+      pending.delete(chat.id);
       if (index + 1 < batch.length) await new Promise((resolve) => setTimeout(resolve, 1000));
     }
-    renderMatches();
-    status.textContent = "Left " + left + " of " + batch.length + " selected chats.";
+    if (client !== current) return;
+    candidates = candidates.filter((chat) => !processed.has(chat.id));
+    renderMatches(pending);
+    renderUnavailable();
+    status.textContent = "Left " + left + " of " + batch.length + " selected chats." +
+      (moved ? " Unavailable: " + moved + "." : "") +
+      (stopped ? " Pending: " + pending.size + ". " + stopped : "");
   } finally {
     setBusy(false);
   }
