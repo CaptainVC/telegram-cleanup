@@ -159,7 +159,13 @@ you want or use **Select all**, then confirm. Keep the app open while it leaves
 the selected chats one at a time. If Telegram pauses the batch, the remaining
 chats stay selected for review.
 
-The app lists banned, inaccessible, removed, migrated, and inactive chats when
+The **Inactive** view lists chats whose latest message or Telegram service event
+was at least one year ago, including archived chats. It shows the last activity
+date. **Select all** applies to the current view. Direct chats and groups or
+channels that are unavailable to leave appear for review. The inactivity check
+requires a timestamp from Telegram.
+
+The app also lists banned, inaccessible, removed, and migrated chats when
 Telegram still returns those entries in your chat list. You can review their
 status alongside the matches. Entries Telegram has already removed from your
 chat list are unavailable to the scanner.

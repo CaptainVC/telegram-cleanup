@@ -72,3 +72,7 @@ summary { color: var(--ink); cursor: pointer; font-weight: 550; }
 #unavailable { margin-top: 1.3rem; }
 #unavailable-chats li { padding: .65rem .15rem; overflow-wrap: anywhere; }
 #confirmation-list { max-height: 40vh; overflow: auto; }
+
+#scan-views { margin-top: 1.2rem; }
+#scan-views button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+#review .actions { margin-top: .65rem; }

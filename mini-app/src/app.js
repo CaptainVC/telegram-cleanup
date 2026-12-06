@@ -19,6 +19,11 @@ const results = element("results");
 const scanButton = element("scan");
 const signOutButton = element("sign-out");
 const review = element("review");
+const scanViews = element("scan-views");
+const showMatches = element("show-matches");
+const showInactive = element("show-inactive");
+const viewDescription = element("view-description");
+const activityDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const matches = element("matches");
 const unavailableList = element("unavailable-chats");
 const selectAll = element("select-all");
@@ -30,6 +35,8 @@ let auth;
 let activeRecord;
 let candidates = [];
 let unavailable = [];
+let inactiveDirect = [];
+let view = "matches";
 let confirmedCandidates = [];
 let busy = false;
 let revision = 0;
@@ -43,6 +50,8 @@ function setBusy(value) {
     for (const control of form.elements) control.disabled = value;
   }
   scanButton.disabled = value;
+  showMatches.disabled = value;
+  showInactive.disabled = value;
   signOutButton.disabled = value;
   lockButton.disabled = value;
   forgetButton.disabled = value;
@@ -90,6 +99,10 @@ function showSignedOut(text) {
   if (confirmDialog.open) confirmDialog.close("cancel");
   element("confirmation-list").replaceChildren();
   unavailable = [];
+  inactiveDirect = [];
+  view = "matches";
+  scanViews.hidden = true;
+  viewDescription.hidden = true;
   matches.replaceChildren();
   unavailableList.replaceChildren();
   element("unavailable").hidden = true;
@@ -338,14 +351,19 @@ function selectedChats() {
 function updateSelection() {
   const count = selectedChats().length;
   reviewButton.disabled = busy || count === 0;
-  selectAll.disabled = busy || candidates.length === 0;
-  selectAll.textContent = count > 0 && count === candidates.length ? "Clear selection" : "Select all";
+  const visibleCount = matches.querySelectorAll("input").length;
+  selectAll.disabled = busy || visibleCount === 0;
+  selectAll.textContent = count > 0 && count === visibleCount ? "Clear selection" : "Select all";
   reviewButton.textContent = count === 0 ? "Review selected chats" : "Review " + count + " selected";
 }
 
-function renderMatches(selected = new Set()) {
-  matches.replaceChildren();
-  for (const [index, chat] of candidates.entries()) {
+function lastActivityText(chat) {
+  return "Last activity: " + activityDate.format(chat.lastActivity * 1000);
+}
+
+function renderMatches(entries, selected) {
+  const items = document.createDocumentFragment();
+  for (const { chat, index } of entries) {
     const item = document.createElement("li");
     const label = document.createElement("label");
     const checkbox = document.createElement("input");
@@ -356,32 +374,90 @@ function renderMatches(selected = new Set()) {
     const details = document.createElement("span");
     const title = document.createElement("bdi");
     title.textContent = chat.label;
-    const reasons = document.createElement("small");
-    reasons.textContent = chat.score + "/100 · " + chat.reasons.join(", ");
-    details.append(title, reasons);
+    details.append(title);
+    if (view === "inactive") {
+      const activity = document.createElement("small");
+      activity.textContent = lastActivityText(chat);
+      details.append(activity);
+    }
+    if (chat.matched) {
+      const reasons = document.createElement("small");
+      reasons.textContent = chat.score + "/100 · " + chat.reasons.join(", ");
+      details.append(reasons);
+    }
     label.append(checkbox, details);
     item.append(label);
-    matches.append(item);
+    items.append(item);
   }
-  element("match-count").textContent = candidates.length + (candidates.length === 1 ? " match" : " matches");
-  review.hidden = candidates.length === 0;
+  matches.replaceChildren(items);
+  const singular = view === "inactive" ? "inactive group or channel" : "match";
+  const plural = view === "inactive" ? "inactive groups and channels" : "matches";
+  element("match-count").textContent = entries.length + " " + (entries.length === 1 ? singular : plural);
+  review.hidden = entries.length === 0;
   updateSelection();
 }
 
-function renderUnavailable() {
-  unavailableList.replaceChildren();
-  for (const chat of unavailable) {
-    appendListItem(unavailableList, chat.label + " · " + chat.blocked);
+function renderUnavailable(entries) {
+  const items = document.createDocumentFragment();
+  for (const chat of entries) {
+    const activity = view === "inactive" ? " · " + lastActivityText(chat) : "";
+    appendListItem(items, chat.label + " · " + chat.blocked + activity);
   }
-  element("unavailable-count").textContent = "Unavailable chats (" + unavailable.length + ")";
-  element("unavailable").hidden = unavailable.length === 0;
+  unavailableList.replaceChildren(items);
+  const heading = view === "inactive" ? "Other inactive chats" : "Unavailable chats";
+  element("unavailable-count").textContent = heading + " (" + entries.length + ")";
+  element("unavailable-description").textContent = view === "inactive"
+    ? "Direct chats and chats unavailable to leave appear here for review."
+    : "These entries are still visible in your Telegram chat list.";
+  element("unavailable").hidden = entries.length === 0;
 }
+
+function renderScan(selected = new Set()) {
+  const entries = candidates.map((chat, index) => ({ chat, index }));
+  const keywordMatches = entries.filter(({ chat }) => chat.matched);
+  const inactive = entries.filter(({ chat }) => chat.lastActivity)
+    .sort((a, b) => a.chat.lastActivity - b.chat.lastActivity);
+  const inactiveUnavailable = [...inactiveDirect, ...unavailable.filter((chat) => chat.lastActivity)]
+    .sort((a, b) => a.lastActivity - b.lastActivity);
+
+  const active = view === "inactive";
+  showMatches.textContent = "Matches (" + keywordMatches.length + ")";
+  showInactive.textContent = "Inactive (" + (inactive.length + inactiveUnavailable.length) + ")";
+  showMatches.setAttribute("aria-pressed", String(!active));
+  showInactive.setAttribute("aria-pressed", String(active));
+
+  const visible = active ? inactive : keywordMatches;
+  viewDescription.textContent = active
+    ? "Last message or Telegram event was at least one year ago."
+    : "Review spam and trading keywords and Telegram flags before leaving.";
+  const other = active ? inactiveUnavailable : unavailable;
+  if (!visible.length && !other.length) {
+    viewDescription.textContent = active
+      ? "No chats with known activity dates were inactive for at least one year."
+      : "No matches or unavailable chats found.";
+  }
+
+  scanViews.hidden = false;
+  viewDescription.hidden = false;
+  renderMatches(visible, selected);
+  renderUnavailable(other);
+}
+
+function changeView(nextView) {
+  if (busy || nextView === view) return;
+  view = nextView;
+  renderScan();
+}
+
+showMatches.addEventListener("click", () => changeView("matches"));
+showInactive.addEventListener("click", () => changeView("inactive"));
 
 matches.addEventListener("change", updateSelection);
 
 selectAll.addEventListener("click", () => {
-  const select = selectedChats().length !== candidates.length;
-  for (const checkbox of matches.querySelectorAll("input")) checkbox.checked = select;
+  const checkboxes = matches.querySelectorAll("input");
+  const select = selectedChats().length !== checkboxes.length;
+  for (const checkbox of checkboxes) checkbox.checked = select;
   updateSelection();
 });
 
@@ -391,6 +467,8 @@ scanButton.addEventListener("click", async () => {
   results.replaceChildren();
   results.hidden = true;
   review.hidden = true;
+  scanViews.hidden = true;
+  viewDescription.hidden = true;
   element("unavailable").hidden = true;
   status.textContent = "Scanning your chats, including archived chats…";
   const current = client;
@@ -399,9 +477,9 @@ scanButton.addEventListener("click", async () => {
     if (client !== current) return;
     candidates = scan.matches;
     unavailable = scan.unavailable;
-    renderMatches();
-    renderUnavailable();
-    status.textContent = candidates.length || unavailable.length ? "" : "No matches or unavailable chats found.";
+    inactiveDirect = scan.inactiveDirect;
+    renderScan();
+    status.textContent = "";
     if (scan.incomplete) {
       status.textContent = "Telegram didn’t provide enough info to continue the scan. Showing the results found so far.";
     }
@@ -409,8 +487,9 @@ scanButton.addEventListener("click", async () => {
     if (client !== current) return;
     candidates = [];
     unavailable = [];
-    renderMatches();
-    renderUnavailable();
+    inactiveDirect = [];
+    matches.replaceChildren();
+    unavailableList.replaceChildren();
     status.textContent = describeError(error, "The scan failed. Try again or sign out and reconnect.");
   } finally {
     setBusy(false);
@@ -485,8 +564,7 @@ confirmDialog.addEventListener("close", async () => {
     }
     if (client !== current) return;
     candidates = candidates.filter((chat) => !processed.has(chat.id));
-    renderMatches(pending);
-    renderUnavailable();
+    renderScan(pending);
     status.textContent = "Left " + left + " of " + batch.length + " selected chats." +
       (moved ? " Unavailable: " + moved + "." : "") +
       (stopped ? " Pending: " + pending.size + ". " + stopped : "");
