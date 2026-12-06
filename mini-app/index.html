@@ -18,7 +18,20 @@
 
     <section id="sign-in" aria-labelledby="sign-in-title">
       <h2 id="sign-in-title">Connect your account</h2>
-      <p>Sign-in goes directly from this device to Telegram. You’ll sign in again when you reopen the app.</p>
+      <p id="sign-in-description">Sign-in goes directly from this device to Telegram.</p>
+      <div id="saved-sign-in" hidden>
+        <form id="unlock">
+          <label>Unlock password
+            <input id="unlock-password" name="password" type="password" autocomplete="current-password" required maxlength="256">
+          </label>
+          <button type="submit">Unlock</button>
+        </form>
+        <details id="forget-sign-in">
+          <summary>Forgot your unlock password?</summary>
+          <p>You can remove this copy and sign in again. To revoke the old login, use Telegram Settings → Devices.</p>
+          <button id="forget" type="button" class="secondary">Remove saved sign-in</button>
+        </details>
+      </div>
       <form id="credentials" autocomplete="off">
         <label>API ID <input id="api-id" inputmode="numeric" required pattern="[0-9]+"></label>
         <label>API hash <input id="api-hash" type="password" autocomplete="off" spellcheck="false" required pattern="[0-9a-fA-F]{32}"></label>
@@ -42,8 +55,19 @@
     <section id="cleanup" aria-label="Cleanup" hidden>
       <div class="actions">
         <button id="scan">Scan chats</button>
+        <button id="lock" class="secondary" hidden>Lock</button>
         <button id="sign-out" class="secondary">Sign out</button>
       </div>
+      <details id="remember" hidden>
+        <summary>Save sign-in on this phone</summary>
+        <p>Generate a separate password in Bitwarden. Use it to unlock the encrypted sign-in next time.</p>
+        <form id="protect">
+          <label>New unlock password
+            <input id="new-password" name="password" type="password" autocomplete="new-password" required minlength="20" maxlength="256">
+          </label>
+          <button type="submit">Save encrypted sign-in</button>
+        </form>
+      </details>
       <div id="review" hidden>
         <h2 id="match-count"></h2>
         <p>The score reflects keyword matches in chat names. Review each chat before leaving.</p>
