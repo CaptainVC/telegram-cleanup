@@ -36,7 +36,7 @@ function showPrompt(step, text) {
   auth.step = step;
   const isPassword = step === "password";
   answer.type = isPassword ? "password" : "text";
-  answer.inputMode = isPassword ? "text" : "numeric";
+  answer.inputMode = isPassword || auth.codeUsesText ? "text" : "numeric";
   answer.autocomplete = isPassword ? "off" : "one-time-code";
   element("prompt-label").textContent = isPassword ? "Telegram two-step verification password" : "Telegram login code";
   credentials.hidden = true;
@@ -107,8 +107,13 @@ credentials.addEventListener("submit", async (event) => {
       await resetSignIn("This app needs an existing Telegram account that can receive a standard login code.");
       return;
     }
+    if (["email", "email_required", "firebase"].includes(sentCode.type)) {
+      await resetSignIn("Telegram requested a sign-in method this app can’t complete. Check your login settings in the official Telegram app.");
+      return;
+    }
     auth.codeHash = sentCode.phoneCodeHash;
-    showPrompt("code", "Enter the code Telegram sent. If it came in a Telegram message, return to this screen after reading it.");
+    auth.codeUsesText = ["sms_word", "sms_phrase"].includes(sentCode.type);
+    showPrompt("code", "If the code arrives in a Telegram message, minimize this Mini App to read it, then reopen the minimized app.");
   } catch (error) {
     if (error?.text === "SESSION_PASSWORD_NEEDED" && auth) {
       showPrompt("password", "Enter your Telegram two-step verification password.");

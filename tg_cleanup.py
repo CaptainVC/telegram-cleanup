@@ -84,7 +84,7 @@ def get_client():
 async def scan(limit=1000):
     os.makedirs('out', exist_ok=True)
 
-    env = Environment(loader=FileSystemLoader('templates'))
+    env = Environment(loader=FileSystemLoader('templates'), autoescape=True)
     tpl = env.get_template('report.html.j2')
 
     candidates = []
