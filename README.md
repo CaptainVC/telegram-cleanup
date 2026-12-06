@@ -149,11 +149,21 @@ to scan your chats using the shared keyword list. Review the matches, select
 the chats you want to leave, and confirm the selection. You can do this from
 your phone.
 
-The public site serves the app files. The app keeps the signed-in Telegram
-session in memory and clears it when the page closes. Use **Sign out** to revoke
-the login on Telegram’s side. If a login remains listed on Telegram after
-closing the app, revoke it under **Settings → Devices**. Each opening starts a
-new sign-in. Use only a deployment whose code and updates you control.
+The public site serves the app files. By default, the session lives in memory.
+After signing in, you can choose **Save sign-in on this phone**. The app encrypts
+the Telegram session and API credentials with a separate unlock password and
+stores the encrypted copy in the browser. Generate a random password of at
+least 20 characters in Bitwarden, save it as a login for the exact Pages URL,
+and use it for **Unlock** on later visits. Use iOS AutoFill if offered, or paste
+the unlock password from Bitwarden. Use a separate password from your Bitwarden
+master password and Telegram two-step verification password.
+
+**Lock** clears the active session from memory. **Sign out** also requests
+revocation from Telegram and removes the encrypted copy. If you forget the
+unlock password, remove the saved sign-in and revoke the old session under
+**Telegram → Settings → Devices**. Clearing site data or changing sites can
+also require a fresh sign-in. Use only a deployment whose code and updates
+you control.
 
 ### One-time setup
 

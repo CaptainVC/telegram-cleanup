@@ -1,9 +1,15 @@
 import { MemoryStorage, TelegramClient } from "@mtcute/web";
 import { scanChats } from "./scan.js";
+import { forgetSavedSession, minimumPasswordLength, readSavedSession, saveSession, unlockSession } from "./saved-session.js";
 
 const element = (id) => document.getElementById(id);
 const credentials = element("credentials");
 const prompt = element("prompt");
+const unlock = element("unlock");
+const protect = element("protect");
+const remember = element("remember");
+const lockButton = element("lock");
+const forgetButton = element("forget");
 const answer = element("answer");
 const status = element("status");
 const results = element("results");
@@ -17,17 +23,20 @@ const selectionLimit = 10;
 
 let client;
 let auth;
+let activeRecord;
 let candidates = [];
 let confirmedCandidates = [];
 let busy = false;
 
 function setBusy(value) {
   busy = value;
-  for (const form of [credentials, prompt]) {
+  for (const form of [credentials, prompt, unlock, protect]) {
     for (const control of form.elements) control.disabled = value;
   }
   scanButton.disabled = value;
   signOutButton.disabled = value;
+  lockButton.disabled = value;
+  forgetButton.disabled = value;
   for (const checkbox of matches.querySelectorAll("input")) checkbox.disabled = value;
   updateSelection();
 }
@@ -49,8 +58,11 @@ async function clearClient() {
   const current = client;
   client = undefined;
   auth = undefined;
+  activeRecord = undefined;
   credentials.reset();
   prompt.reset();
+  unlock.reset();
+  protect.reset();
   if (current) await current.destroy().catch(() => {});
 }
 
@@ -70,10 +82,33 @@ function showSignedOut(text) {
   results.hidden = true;
   review.hidden = true;
   prompt.hidden = true;
-  credentials.hidden = false;
+  const hasSavedSignIn = readSavedSession() !== null;
+  credentials.hidden = hasSavedSignIn;
+  element("saved-sign-in").hidden = !hasSavedSignIn;
+  element("forget-sign-in").open = false;
+  element("sign-in-title").textContent = hasSavedSignIn ? "Unlock your saved sign-in" : "Connect your account";
+  element("sign-in-description").textContent = hasSavedSignIn
+    ? "Use the separate unlock password you saved in Bitwarden."
+    : "Sign-in goes directly from this device to Telegram.";
   element("sign-in").hidden = false;
   element("cleanup").hidden = true;
   status.textContent = text;
+}
+
+function createClient(apiId, apiHash) {
+  return new TelegramClient({
+    apiId, apiHash, storage: new MemoryStorage(), disableUpdates: true, logLevel: 0,
+    initConnectionOptions: { deviceModel: "Telegram Cleanup Mini App" },
+  });
+}
+
+function showConnected() {
+  element("sign-in").hidden = true;
+  element("cleanup").hidden = false;
+  remember.hidden = Boolean(activeRecord) || !globalThis.crypto?.subtle;
+  remember.open = false;
+  lockButton.hidden = !activeRecord;
+  status.textContent = "Connected. Tap Scan chats when you’re ready.";
 }
 
 function describeError(error, message) {
@@ -96,10 +131,7 @@ credentials.addEventListener("submit", async (event) => {
   setBusy(true);
   status.textContent = "Requesting a login code from Telegram…";
   try {
-    client = new TelegramClient({
-      apiId, apiHash, storage: new MemoryStorage(), disableUpdates: true, logLevel: 0,
-      initConnectionOptions: { deviceModel: "Telegram Cleanup Mini App" },
-    });
+    client = createClient(apiId, apiHash);
     auth = { phone };
     credentials.reset();
     const sentCode = await client.sendCode({ phone });
@@ -142,9 +174,7 @@ prompt.addEventListener("submit", async (event) => {
       await client.checkPassword(value);
     }
     auth = undefined;
-    element("sign-in").hidden = true;
-    element("cleanup").hidden = false;
-    status.textContent = "Connected. Tap Scan chats when you’re ready.";
+    showConnected();
   } catch (error) {
     if (error?.text === "SESSION_PASSWORD_NEEDED") {
       showPrompt("password", "Enter your Telegram two-step verification password.");
@@ -163,6 +193,87 @@ element("cancel-login").addEventListener("click", async () => {
   setBusy(true);
   try {
     await resetSignIn("Sign-in cancelled.");
+  } finally {
+    setBusy(false);
+  }
+});
+
+protect.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (busy || !client || activeRecord) return;
+  const password = element("new-password").value;
+  protect.reset();
+  if (password.length < minimumPasswordLength) {
+    status.textContent = "Use a randomly generated Bitwarden password with at least 20 characters.";
+    return;
+  }
+
+  setBusy(true);
+  status.textContent = "Encrypting your sign-in…";
+  try {
+    const { id: apiId, hash: apiHash } = await client.getApiCredentials();
+    const session = await client.exportSession();
+    await saveSession(password, { apiId, apiHash, session });
+    activeRecord = readSavedSession();
+    showConnected();
+    status.textContent = "Encrypted sign-in saved in this browser.";
+  } catch {
+    status.textContent = "Couldn’t save the sign-in on this device. You can still scan now.";
+  } finally {
+    setBusy(false);
+  }
+});
+
+unlock.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (busy || client) return;
+  const password = element("unlock-password").value;
+  const record = readSavedSession();
+  unlock.reset();
+  if (!record) {
+    showSignedOut("The saved sign-in is no longer available. Connect your account again.");
+    return;
+  }
+
+  setBusy(true);
+  status.textContent = "Unlocking your sign-in…";
+  try {
+    const { apiId, apiHash, session } = await unlockSession(password, record);
+    client = createClient(apiId, apiHash);
+    await client.importSession(session);
+    await client.getMe();
+    activeRecord = record;
+    showConnected();
+  } catch (error) {
+    const decrypted = Boolean(client);
+    await clearClient();
+    const expired = ["AUTH_KEY_UNREGISTERED", "AUTH_KEY_DUPLICATED", "SESSION_REVOKED", "SESSION_EXPIRED"].includes(error?.text);
+    const message = expired
+      ? "Telegram no longer accepts this session. Remove the saved sign-in below to connect again."
+      : describeError(error, decrypted
+        ? "Couldn’t verify this session with Telegram. Try again."
+        : "Couldn’t unlock. Check your Bitwarden password.");
+    showSignedOut(message);
+  } finally {
+    setBusy(false);
+  }
+});
+
+forgetButton.addEventListener("click", () => {
+  if (busy) return;
+  try {
+    forgetSavedSession();
+    showSignedOut("Saved sign-in removed from this browser.");
+  } catch {
+    status.textContent = "Couldn’t remove the saved sign-in. Try again or clear this site’s data.";
+  }
+});
+
+lockButton.addEventListener("click", async () => {
+  if (busy || !activeRecord) return;
+  setBusy(true);
+  try {
+    await resetSignIn("Locked.");
   } finally {
     setBusy(false);
   }
@@ -283,12 +394,20 @@ signOutButton.addEventListener("click", async () => {
   if (busy || !client) return;
   setBusy(true);
   let message = "Signed out.";
+  const record = activeRecord;
   try {
     await client.logOut();
   } catch {
-    message = "Local session cleared. If this session still appears in Telegram Settings → Devices, terminate it there.";
+    message = "Signed out on this device. Revoke this session under Telegram Settings → Devices if it is still listed.";
   } finally {
     try {
+      if (record && readSavedSession() === record) {
+        try {
+          forgetSavedSession();
+        } catch {
+          message += " The encrypted sign-in could not be removed. Clear this site’s data to delete it.";
+        }
+      }
       await resetSignIn(message);
     } finally {
       setBusy(false);
@@ -296,8 +415,10 @@ signOutButton.addEventListener("click", async () => {
   }
 });
 
+showSignedOut("");
+
 window.addEventListener("pagehide", () => {
-  if (client) void clearClient().catch(() => {});
+  void clearClient();
   showSignedOut("");
 });
 window.addEventListener("pageshow", (event) => {

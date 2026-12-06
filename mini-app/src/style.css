@@ -64,3 +64,6 @@ button.danger { background: var(--danger); }
 .matches small { display: block; font-weight: normal; color: var(--muted); }
 #status { white-space: pre-line; }
 .results, #confirmation-list { padding-inline-start: 1.4rem; overflow-wrap: anywhere; }
+
+#remember, #forget-sign-in { margin-top: 1rem; }
+summary { color: var(--ink); cursor: pointer; font-weight: 550; }
