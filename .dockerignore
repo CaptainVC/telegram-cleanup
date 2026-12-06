@@ -3,3 +3,4 @@
 out/
 *.session*
 **/__pycache__/
+mini-app/

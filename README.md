@@ -141,3 +141,43 @@ and leaves the chats you choose.
 
 Keep the process running on your machine while you want the bot available. Run
 one instance at a time and stop it before using the CLI with the same session.
+
+## Telegram Mini App
+
+The Mini App runs in Telegram’s in-app browser. It connects directly to Telegram
+to scan your chats using the shared keyword list. Review the matches, select
+the chats you want to leave, and confirm the selection. You can do this from
+your phone.
+
+The public site serves the app files. The app keeps the signed-in Telegram
+session in memory and clears it when the page closes. Use **Sign out** to revoke
+the login on Telegram’s side. If a login remains listed on Telegram after
+closing the app, revoke it under **Settings → Devices**. Each opening starts a
+new sign-in. Use only a deployment whose code and updates you control.
+
+### One-time setup
+
+1. In the repository’s **Settings → Pages**, choose **GitHub Actions** as the
+   deployment source. Run the **Deploy Telegram Mini App** workflow from the
+   Actions tab after the workflow is on the default branch. Copy the Pages URL
+   from **Settings → Pages** after deployment.
+2. On your iPhone, open [@BotFather](https://t.me/BotFather) in Telegram and send
+   `/newbot`. Give it a display name, such as **Telegram Cleanup**, and an
+   available username ending in `bot`. BotFather sends a bot token during setup.
+   Keep it private. The Mini App uses the bot only as a launcher.
+3. Send BotFather `/setmenubutton`, select the new bot, paste the Pages URL, and
+   name the button **Clean up chats**. Open your bot’s chat and tap the menu
+   button. Tap **Start** first if Telegram offers it.
+4. Use your API ID and hash from [my.telegram.org/apps](https://my.telegram.org/apps).
+   If you have never created app credentials, open **API development tools** in
+   Safari and create an app. Then enter the API ID, API hash, and phone number
+   in the Mini App. If the login code arrives in the Telegram service chat,
+   minimize the Mini App to read it and return to the minimized app. Enter the
+   code and any two-step verification password in the Mini App form.
+
+GitHub Actions builds and publishes static files. Setup requires no GitHub
+secrets, bot token in the repository, paid server, or background process.
+The scan runs while the app is open.
+
+For local development, use Node.js 24 and run `npm ci --ignore-scripts` and
+`npm run build` in `mini-app/`. The resulting static site is in `mini-app/dist/`.

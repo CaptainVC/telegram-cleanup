@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' wss://*.web.telegram.org; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Telegram cleanup</title>
+  <link rel="stylesheet" href="./src/style.css">
+  <script type="module" src="./src/app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Telegram cleanup</h1>
+      <p>Find trading-related channels and groups, then choose which to leave.</p>
+    </header>
+
+    <section id="sign-in" aria-labelledby="sign-in-title">
+      <h2 id="sign-in-title">Connect your account</h2>
+      <p>Sign-in goes directly from this device to Telegram. You’ll sign in again when you reopen the app.</p>
+      <form id="credentials" autocomplete="off">
+        <label>API ID <input id="api-id" inputmode="numeric" required pattern="[0-9]+"></label>
+        <label>API hash <input id="api-hash" type="password" autocomplete="off" spellcheck="false" required pattern="[0-9a-fA-F]{32}"></label>
+        <p class="hint">Use your app credentials from <a href="https://my.telegram.org/apps" target="_blank" rel="noopener noreferrer">my.telegram.org</a>.</p>
+        <label>Phone number <input id="phone" type="tel" autocomplete="off" required placeholder="+91 12345 67890"></label>
+        <button type="submit">Send login code</button>
+      </form>
+
+      <form id="prompt" autocomplete="off" hidden>
+        <label><span id="prompt-label"></span><input id="answer" autocomplete="off" required></label>
+        <div class="actions">
+          <button type="submit">Continue</button>
+          <button type="button" id="cancel-login" class="secondary">Cancel</button>
+        </div>
+      </form>
+    </section>
+
+    <p id="status" role="status" aria-live="polite"></p>
+    <ul id="results" class="results" hidden></ul>
+
+    <section id="cleanup" aria-label="Cleanup" hidden>
+      <div class="actions">
+        <button id="scan">Scan chats</button>
+        <button id="sign-out" class="secondary">Sign out</button>
+      </div>
+      <div id="review" hidden>
+        <h2 id="match-count"></h2>
+        <p>The score reflects keyword matches in chat names. Review each chat before leaving.</p>
+        <ul id="matches" class="matches"></ul>
+        <button id="review-selected" disabled>Review selected chats</button>
+      </div>
+    </section>
+
+    <noscript>Enable JavaScript to run the cleanup on this device.</noscript>
+  </main>
+
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <h2 id="confirm-title">Leave these chats?</h2>
+    <p>To rejoin a private chat later, you may need an invite.</p>
+    <ul id="confirmation-list"></ul>
+    <form method="dialog" class="actions">
+      <button value="cancel" class="secondary" autofocus>Go back</button>
+      <button value="leave" class="danger">Leave selected chats</button>
+    </form>
+  </dialog>
+</body>
+</html>

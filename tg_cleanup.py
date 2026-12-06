@@ -4,6 +4,7 @@ import time
 import argparse
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 
 from telethon import TelegramClient
 from telethon.errors import ChatAdminRequiredError, ChannelPrivateError, UserDeactivatedBanError
@@ -13,22 +14,13 @@ from telethon.tl.types import InputPeerEmpty
 
 from jinja2 import Environment, FileSystemLoader
 
-DEFAULT_KEYWORDS_HIGH = [
-    'trading','trader','signal','signals','calls','call','premium',
-    'forex','fx','crypto','bitcoin','btc','eth','altcoin',
-    'options','option','f&o','fno','futures','expiry','intraday','scalping',
-    'nifty','banknifty','sensex','finifty',
-    'stoploss','sl','target','tgt','tp'
-]
+with Path(__file__).with_name('keywords.json').open(encoding='utf-8') as keyword_file:
+    KEYWORDS = json.load(keyword_file)
 
-DEFAULT_KEYWORDS_MED = [
-    'breakout','swing','momentum','chart','technical analysis','price action',
-    'pump','dump','leverage',
-    'binance','bybit','okx',
-    'zerodha','upstox','angel','groww'
-]
+DEFAULT_KEYWORDS_HIGH = KEYWORDS['high']
+DEFAULT_KEYWORDS_MED = KEYWORDS['medium']
+DEFAULT_NEGATIVE = KEYWORDS['negative']
 
-DEFAULT_NEGATIVE = ['jobs','hiring','interview','placement','college','course','study']
 
 @dataclass
 class ChatCandidate:
@@ -92,7 +84,7 @@ def get_client():
 async def scan(limit=1000):
     os.makedirs('out', exist_ok=True)
 
-    env = Environment(loader=FileSystemLoader('templates'))
+    env = Environment(loader=FileSystemLoader('templates'), autoescape=True)
     tpl = env.get_template('report.html.j2')
 
     candidates = []
