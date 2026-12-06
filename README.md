@@ -111,3 +111,33 @@ Remove a stopped container:
 ```powershell
 docker rm <container_id>
 ```
+
+## Use cleanup from Telegram
+
+The bot accepts commands in a private chat from the same Telegram account that
+authorized the local Telethon session. The user session reads your memberships
+and leaves the chats you choose.
+
+1. Create a bot by sending `/newbot` to [@BotFather](https://t.me/BotFather).
+   Put its token in your local `.env` as `TG_BOT_TOKEN`. Keep the token and
+   `out/session/` private.
+2. If you haven't signed in on this machine, run the normal CLI scan once to
+   authorize the personal Telegram session.
+3. From the project directory, run either:
+
+   ```sh
+   python tg_cleanup_bot.py
+   # Or, with Docker:
+   docker compose run --rm telegram-cleanup python tg_cleanup_bot.py
+   ```
+
+4. Open the bot's private chat from your authorized account and send `/scan`.
+   It checks up to 2,000 dialogs for trading-related title and username matches.
+   The keywords are a review aid and can't determine whether a chat is a scam.
+5. Review the numbered matches. Use `/review 2` for page two, for example. To
+   confirm leaving chats 2 and 4, send `/leave CODE 2 4` with the code from the
+   bot. A review expires after 15 minutes or one confirmed batch of up to ten
+   chats. Send `/cancel` to discard it.
+
+Keep the process running on your machine while you want the bot available. Run
+one instance at a time and stop it before using the CLI with the same session.
