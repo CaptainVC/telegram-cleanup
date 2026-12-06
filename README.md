@@ -111,3 +111,37 @@ Remove a stopped container:
 ```powershell
 docker rm <container_id>
 ```
+
+## Telegram Mini App
+
+The Mini App runs in Telegram’s in-app browser. It connects directly to Telegram
+to scan your chats using the shared keyword list. Review the matches, select
+the chats you want to leave, and confirm the selection. You can do this from
+your phone.
+
+The public site serves the app files. The app keeps the signed-in Telegram
+session in memory and clears it when the page closes. Use **Sign out** to revoke
+the login on Telegram’s side. If a login remains listed on Telegram after
+closing the app, revoke it under **Settings → Devices**. Each opening starts a
+new sign-in. Use only a deployment whose code and updates you control.
+
+### One-time setup
+
+1. In the repository’s **Settings → Pages**, choose **GitHub Actions** as the
+   deployment source. Run the **Deploy Telegram Mini App** workflow from the
+   Actions tab after the workflow is on the default branch. Copy the Pages URL
+   from **Settings → Pages** after deployment.
+2. In Telegram, use [@BotFather](https://t.me/BotFather) to create a bot or choose
+   your existing one. Send `/setmenubutton` and paste the Pages URL. Give the
+   button a label such as **Clean up chats**. BotFather handles the menu setup.
+3. Open that button in the bot chat. Use your Telegram API ID and hash from
+   [my.telegram.org/apps](https://my.telegram.org/apps), then follow Telegram’s
+   login-code and two-step verification prompts inside the Mini App. You can use
+   the same API ID and hash as the CLI. Enter login codes in the app form only.
+
+GitHub Actions builds and publishes static files. Setup requires no GitHub
+secrets, bot token in the repository, paid server, or background process.
+The scan runs while the app is open.
+
+For local development, use Node.js 24 and run `npm ci --ignore-scripts` and
+`npm run build` in `mini-app/`. The resulting static site is in `mini-app/dist/`.

@@ -14,3 +14,7 @@ out/
 # OS
 .DS_Store
 Thumbs.db
+
+# Mini App build
+mini-app/node_modules/
+mini-app/dist/
