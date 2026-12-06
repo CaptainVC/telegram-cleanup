@@ -14,7 +14,7 @@
   <main id="app" hidden>
     <header>
       <h1>Telegram cleanup</h1>
-      <p>Review spam and trading matches, and check for unavailable chats.</p>
+      <p>Review spam and trading matches, inactive conversations, and unavailable chats.</p>
     </header>
 
     <section id="sign-in" aria-labelledby="sign-in-title">
@@ -76,9 +76,13 @@
           <button type="submit">Save encrypted sign-in</button>
         </form>
       </details>
+      <div id="scan-views" class="actions" aria-label="Scan results" hidden>
+        <button id="show-matches" class="secondary" type="button" aria-pressed="true">Matches</button>
+        <button id="show-inactive" class="secondary" type="button" aria-pressed="false">Inactive</button>
+      </div>
+      <p id="view-description" hidden></p>
       <div id="review" hidden>
         <h2 id="match-count"></h2>
-        <p>Review keyword matches and Telegram flags before leaving.</p>
         <div class="actions">
           <button id="select-all" class="secondary">Select all</button>
           <button id="review-selected" disabled>Review selected chats</button>
@@ -87,7 +91,7 @@
       </div>
       <div id="unavailable" hidden>
         <h2 id="unavailable-count">Unavailable chats</h2>
-        <p>These entries are still visible in your Telegram chat list.</p>
+        <p id="unavailable-description">These entries are still visible in your Telegram chat list.</p>
         <ul id="unavailable-chats" class="matches"></ul>
       </div>
     </section>

@@ -48,13 +48,17 @@ function paginationPeer(peer, entity) {
   return { _: "inputPeerChannel", channelId: peer.channelId, accessHash: entity.accessHash };
 }
 
-function findNextOffset(dialogs, peers, messages) {
+function indexActivity(messages) {
   const dates = new Map();
   for (const message of messages) {
-    if (message.peerId && message.date) {
+    if (message.peerId && Number.isFinite(message.date) && message.date > 0) {
       dates.set(getMarkedPeerId(message.peerId) + ":" + message.id, message.date);
     }
   }
+  return dates;
+}
+
+function findNextOffset(dialogs, peers, dates) {
   for (let index = dialogs.length - 1; index >= 0; index--) {
     const dialog = dialogs[index];
     const id = getMarkedPeerId(dialog.peer);
@@ -77,9 +81,28 @@ function blockedReason(chat) {
   return "";
 }
 
-function reviewChat(dialog, id, chat) {
+function cleanLabel(text) {
+  return text.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, 160);
+}
+
+function reviewDirectChat(id, user, lastActivity) {
+  if (!lastActivity || user?.self) return null;
+  const name = [user?.firstName, user?.lastName].filter(Boolean).join(" ");
+  const title = cleanLabel(name) || user?.username || "Direct chat " + id;
+  return { id, label: title, lastActivity, blocked: "Direct chat" };
+}
+
+function oneYearAgo() {
+  const cutoff = new Date();
+  const month = cutoff.getUTCMonth();
+  cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 1);
+  if (cutoff.getUTCMonth() !== month) cutoff.setUTCDate(0);
+  return Math.floor(cutoff.getTime() / 1000);
+}
+
+function reviewChat(dialog, id, chat, lastActivity) {
   const username = chat?.username || chat?.usernames?.find((name) => name.active)?.username || "";
-  const title = (chat?.title ?? "").replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, 160) ||
+  const title = cleanLabel(chat?.title ?? "") ||
     (dialog.peer._ === "peerChat" ? "Group " : "Channel ") + Math.abs(dialog.peer.chatId ?? dialog.peer.channelId);
   const label = username ? title + " (@" + username + ")" : title;
   const { score, reasons } = scoreChat(title, username);
@@ -91,17 +114,20 @@ function reviewChat(dialog, id, chat) {
   if (chat?.restricted) flags.push("Restricted by Telegram");
 
   const blocked = blockedReason(chat);
-  if (blocked) return { id, label, blocked };
-  if (!flags.length && score === 0) return null;
-  if (chat.creator) return { id, label, blocked: "You own this chat" };
+  if (blocked) return { id, label, blocked, lastActivity };
+  const matched = flags.length > 0 || score > 0;
+  if (!matched && !lastActivity) return null;
+  if (chat.creator) return { id, label, lastActivity, blocked: "You own this chat" };
   if (chat._ === "community" || chat.monoforum) {
-    return { id, label, blocked: "Telegram requires leaving this chat in the main app" };
+    return { id, label, lastActivity, blocked: "Telegram requires leaving this chat in the main app" };
   }
-  return { id, label, score, reasons: [...flags, ...reasons], flagged: flags.length > 0 };
+  return { id, label, score, reasons: [...flags, ...reasons], flagged: flags.length > 0, matched, lastActivity };
 }
 
 export async function scanChats(client) {
   const reviewed = new Map();
+  const knownActivity = new Map();
+  const cutoff = oneYearAgo();
   const visitedOffsets = new Set();
   let offset = { date: 0, message: 0, peer: { _: "inputPeerEmpty" } };
   let incomplete = false;
@@ -115,14 +141,22 @@ export async function scanChats(client) {
     if (page._ === "messages.dialogsNotModified") break;
     const peers = indexPeers(page);
     const dialogs = page.dialogs.filter((dialog) => dialog._ === "dialog");
+    const dates = indexActivity(page.messages);
     for (const dialog of dialogs) {
-      if (dialog.peer._ === "peerUser") continue;
       const id = getMarkedPeerId(dialog.peer);
-      const chat = reviewChat(dialog, id, peers.get(id));
+      const latest = Math.max(
+        knownActivity.get(id) ?? 0, dates.get(id + ":" + dialog.topMessage) ?? 0,
+      );
+      if (latest) knownActivity.set(id, latest);
+      const lastActivity = latest && latest <= cutoff ? latest : null;
+      const chat = dialog.peer._ === "peerUser"
+        ? reviewDirectChat(id, peers.get(id), lastActivity)
+        : reviewChat(dialog, id, peers.get(id), lastActivity);
       if (chat) reviewed.set(id, chat);
+      else reviewed.delete(id);
     }
     if (page._ !== "messages.dialogsSlice" || !dialogs.length) break;
-    const next = findNextOffset(dialogs, peers, page.messages);
+    const next = findNextOffset(dialogs, peers, dates);
     const key = next && next.id + ":" + next.message;
     if (!next || visitedOffsets.has(key)) {
       incomplete = true;
@@ -134,9 +168,12 @@ export async function scanChats(client) {
 
   const matches = [];
   const unavailable = [];
+  const inactiveDirect = [];
   for (const chat of reviewed.values()) {
-    (chat.blocked ? unavailable : matches).push(chat);
+    if (chat.id > 0) inactiveDirect.push(chat);
+    else if (chat.blocked) unavailable.push(chat);
+    else matches.push(chat);
   }
   matches.sort((a, b) => Number(b.flagged) - Number(a.flagged) || b.score - a.score);
-  return { matches, unavailable, incomplete };
+  return { matches, unavailable, inactiveDirect, incomplete };
 }
