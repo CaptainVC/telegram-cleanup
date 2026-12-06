@@ -116,10 +116,13 @@ class CleanupBot:
         self.review = None
         candidates = []
         async for dialog in self.user.iter_dialogs(limit=SCAN_LIMIT, ignore_migrated=True):
-            if not isinstance(dialog.entity, (Channel, Chat)):
+            entity = dialog.entity
+            if not isinstance(entity, (Channel, Chat)) or entity.left or entity.creator:
+                continue
+            if isinstance(entity, Chat) and entity.deactivated:
                 continue
             title = dialog.title or "Unknown"
-            username = getattr(dialog.entity, "username", None) or ""
+            username = getattr(entity, "username", None) or ""
             score, reasons = compute_score(title, username)
             if score > 0:
                 label = " ".join(title.split())
@@ -127,7 +130,7 @@ class CleanupBot:
                 label = label or "Unknown"
                 if username:
                     label += f" (@{username[:40]})"
-                candidates.append(Candidate(dialog.entity, label, score, reasons))
+                candidates.append(Candidate(entity, label, score, reasons))
         if not candidates:
             return f"No keyword matches in up to {SCAN_LIMIT} dialogs."
         candidates.sort(key=lambda item: item.score, reverse=True)
@@ -184,8 +187,10 @@ async def main():
         print("Cleanup bot is running. Send /start in its private Telegram chat.")
         await bot.run_until_disconnected()
     finally:
-        await bot.disconnect()
-        await user.disconnect()
+        try:
+            await bot.disconnect()
+        finally:
+            await user.disconnect()
 
 
 if __name__ == "__main__":
