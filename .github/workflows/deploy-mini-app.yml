@@ -50,3 +50,7 @@ jobs:
       - name: Publish the Mini App
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        env:
+          # GitHub's Pages action still bundles this deprecated module.
+          # Remove when https://github.com/actions/deploy-pages/issues/434 is fixed.
+          NODE_OPTIONS: --disable-warning=DEP0040
