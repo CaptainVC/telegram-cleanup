@@ -162,8 +162,14 @@ chats stay selected for review.
 The **Inactive** view lists chats whose latest message or Telegram service event
 was at least one year ago, including archived chats. It shows the last activity
 date. **Select all** applies to the current view. Direct chats and groups or
-channels that are unavailable to leave appear for review. The inactivity check
-requires a timestamp from Telegram.
+channels that are unavailable to leave appear in a separate list. The
+inactivity check requires a timestamp from Telegram.
+
+Select entries in that list and tap **Review deletion**. Once you confirm,
+Telegram can delete direct chats and basic groups from your own chat list or
+clear your copy of a channel or supergroup’s history through its last scanned
+message. Clearing history can leave the chat in your list. Other participants
+keep their copies. Telegram may reject the request for inaccessible chats.
 
 The app also lists banned, inaccessible, removed, and migrated chats when
 Telegram still returns those entries in your chat list. You can review their

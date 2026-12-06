@@ -1,5 +1,6 @@
 import { MemoryStorage, TelegramClient } from "@mtcute/web";
 import { scanChats } from "./scan.js";
+import { clearsHistoryOnly, deleteForMe } from "./delete-history.js";
 import {
   encryptSession, forgetSavedSession, minimumPasswordLength, readSavedSession, storageKey,
   storeSavedSession, unlockSession,
@@ -26,9 +27,17 @@ const viewDescription = element("view-description");
 const activityDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const matches = element("matches");
 const unavailableList = element("unavailable-chats");
+const selectDeletions = element("select-deletions");
+const reviewDeletions = element("review-deletions");
 const selectAll = element("select-all");
 const reviewButton = element("review-selected");
 const confirmDialog = element("confirm");
+const confirmAction = element("confirm-action");
+const deletionDenied = new Set([
+  "CHANNEL_INVALID", "CHANNEL_PRIVATE", "CHANNEL_PARICIPANT_MISSING", "CHANNEL_PARTICIPANT_MISSING",
+  "CHANNEL_TOO_BIG", "CHAT_ADMIN_REQUIRED", "CHAT_ID_INVALID", "PEER_ID_INVALID", "USER_ID_INVALID",
+  "USER_NOT_PARTICIPANT", "USER_BANNED_IN_CHANNEL", "MESSAGE_ID_INVALID", "MSG_ID_INVALID",
+]);
 
 let client;
 let auth;
@@ -37,7 +46,8 @@ let candidates = [];
 let unavailable = [];
 let inactiveDirect = [];
 let view = "matches";
-let confirmedCandidates = [];
+let confirmation;
+let visibleUnavailable = [];
 let busy = false;
 let revision = 0;
 let hiddenSince;
@@ -55,8 +65,11 @@ function setBusy(value) {
   signOutButton.disabled = value;
   lockButton.disabled = value;
   forgetButton.disabled = value;
-  for (const checkbox of matches.querySelectorAll("input")) checkbox.disabled = value;
+  for (const list of [matches, unavailableList]) {
+    for (const checkbox of list.querySelectorAll("input")) checkbox.disabled = value;
+  }
   updateSelection();
+  updateDeletionSelection();
 }
 
 function showPrompt(step, text) {
@@ -95,7 +108,8 @@ async function resetSignIn(text) {
 
 function showSignedOut(text) {
   candidates = [];
-  confirmedCandidates = [];
+  confirmation = undefined;
+  visibleUnavailable = [];
   if (confirmDialog.open) confirmDialog.close("cancel");
   element("confirmation-list").replaceChildren();
   unavailable = [];
@@ -397,22 +411,58 @@ function renderMatches(entries, selected) {
   updateSelection();
 }
 
-function renderUnavailable(entries) {
+function selectedDeletions() {
+  return Array.from(unavailableList.querySelectorAll("input:checked"), (input) => visibleUnavailable[Number(input.value)]);
+}
+
+function updateDeletionSelection() {
+  const count = selectedDeletions().length;
+  const total = unavailableList.querySelectorAll("input").length;
+  element("deletion-actions").hidden = total === 0;
+  selectDeletions.disabled = busy || total === 0;
+  selectDeletions.textContent = count > 0 && count === total ? "Clear selection here" : "Select all here";
+  reviewDeletions.disabled = busy || count === 0;
+  reviewDeletions.textContent = count === 0 ? "Review deletion" : "Review " + count + " for deletion";
+}
+
+function renderUnavailable(entries, selected) {
+  visibleUnavailable = entries;
   const items = document.createDocumentFragment();
-  for (const chat of entries) {
+  for (const [index, chat] of entries.entries()) {
     const activity = view === "inactive" ? " · " + lastActivityText(chat) : "";
-    appendListItem(items, chat.label + " · " + chat.blocked + activity);
+    if (!chat.deletePeer) {
+      appendListItem(items, chat.label + " · " + chat.blocked + activity);
+      continue;
+    }
+    const item = document.createElement("li");
+    const label = document.createElement("label");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.value = index;
+    checkbox.checked = selected.has(chat.id);
+    checkbox.disabled = busy;
+    const details = document.createElement("span");
+    const title = document.createElement("bdi");
+    title.textContent = chat.label;
+    const info = document.createElement("small");
+    info.textContent = chat.blocked + activity + " · " +
+      (clearsHistoryOnly(chat) ? "Clear my history" : "Delete for me");
+    details.append(title, info);
+    label.append(checkbox, details);
+    item.append(label);
+    items.append(item);
   }
   unavailableList.replaceChildren(items);
+  updateDeletionSelection();
   const heading = view === "inactive" ? "Other inactive chats" : "Unavailable chats";
   element("unavailable-count").textContent = heading + " (" + entries.length + ")";
   element("unavailable-description").textContent = view === "inactive"
-    ? "Direct chats and chats unavailable to leave appear here for review."
-    : "These entries are still visible in your Telegram chat list.";
+    ? "Select direct chats and groups you want to delete or clear for yourself, where Telegram allows."
+    : "You can delete or clear your own chat history where Telegram allows.";
   element("unavailable").hidden = entries.length === 0;
 }
 
-function renderScan(selected = new Set()) {
+function renderScan(selected = new Set(), selectedForDeletion = new Set()) {
   const entries = candidates.map((chat, index) => ({ chat, index }));
   const keywordMatches = entries.filter(({ chat }) => chat.matched);
   const inactive = entries.filter(({ chat }) => chat.lastActivity)
@@ -440,7 +490,7 @@ function renderScan(selected = new Set()) {
   scanViews.hidden = false;
   viewDescription.hidden = false;
   renderMatches(visible, selected);
-  renderUnavailable(other);
+  renderUnavailable(other, selectedForDeletion);
 }
 
 function changeView(nextView) {
@@ -453,6 +503,13 @@ showMatches.addEventListener("click", () => changeView("matches"));
 showInactive.addEventListener("click", () => changeView("inactive"));
 
 matches.addEventListener("change", updateSelection);
+unavailableList.addEventListener("change", updateDeletionSelection);
+selectDeletions.addEventListener("click", () => {
+  const checkboxes = unavailableList.querySelectorAll("input");
+  const select = selectedDeletions().length !== checkboxes.length;
+  for (const checkbox of checkboxes) checkbox.checked = select;
+  updateDeletionSelection();
+});
 
 selectAll.addEventListener("click", () => {
   const checkboxes = matches.querySelectorAll("input");
@@ -488,6 +545,7 @@ scanButton.addEventListener("click", async () => {
     candidates = [];
     unavailable = [];
     inactiveDirect = [];
+    visibleUnavailable = [];
     matches.replaceChildren();
     unavailableList.replaceChildren();
     status.textContent = describeError(error, "The scan failed. Try again or sign out and reconnect.");
@@ -504,23 +562,51 @@ function appendListItem(list, text) {
   list.append(row);
 }
 
-reviewButton.addEventListener("click", () => {
-  confirmedCandidates = selectedChats();
+function openConfirmation(action, batch) {
+  if (busy || !client || !batch.length || confirmDialog.open) return;
+  confirmation = { action, batch };
   const list = element("confirmation-list");
   list.replaceChildren();
-  element("confirm-title").textContent = "Leave " + confirmedCandidates.length +
-    (confirmedCandidates.length === 1 ? " chat?" : " chats?");
-  for (const chat of confirmedCandidates) appendListItem(list, chat.label);
+  const chatCount = batch.length + (batch.length === 1 ? " chat" : " chats");
+  if (action === "delete") {
+    const clears = batch.filter(clearsHistoryOnly).length;
+    confirmAction.textContent = clears === 0 ? "Delete for me" :
+      clears === batch.length ? "Clear for me" : "Delete or clear for me";
+    element("confirm-title").textContent = confirmAction.textContent + " · " + chatCount + "?";
+    element("confirm-description").textContent =
+      "This permanently erases your copy of the selected history. Other participants keep theirs. " +
+      "Telegram may keep cleared groups or channels in your list.";
+    for (const chat of batch) {
+      appendListItem(list, chat.label + (clearsHistoryOnly(chat) ? " · Clear my history" : " · Delete for me"));
+    }
+  } else {
+    confirmAction.textContent = "Leave selected chats";
+    element("confirm-title").textContent = "Leave " + chatCount + "?";
+    element("confirm-description").textContent =
+      "Keep the Mini App open while the batch runs. You may need an invite to rejoin a private chat.";
+    for (const chat of batch) appendListItem(list, chat.label);
+  }
+  confirmAction.value = action;
   confirmDialog.returnValue = "cancel";
   confirmDialog.showModal();
-});
+}
+
+reviewButton.addEventListener("click", () => openConfirmation("leave", selectedChats()));
+reviewDeletions.addEventListener("click", () => openConfirmation("delete", selectedDeletions()));
 
 confirmDialog.addEventListener("close", async () => {
-  const batch = confirmedCandidates;
-  confirmedCandidates = [];
+  const pendingConfirmation = confirmation;
+  confirmation = undefined;
   element("confirmation-list").replaceChildren();
-  if (confirmDialog.returnValue !== "leave" || busy || !client || batch.length === 0) return;
+  if (busy || !client || !pendingConfirmation || confirmDialog.returnValue !== pendingConfirmation.action) return;
+  if (pendingConfirmation.action === "delete") {
+    await runDeletions(pendingConfirmation.batch);
+  } else {
+    await runLeaves(pendingConfirmation.batch);
+  }
+});
 
+async function runLeaves(batch) {
   setBusy(true);
   results.replaceChildren();
   results.hidden = false;
@@ -571,7 +657,67 @@ confirmDialog.addEventListener("close", async () => {
   } finally {
     setBusy(false);
   }
-});
+}
+
+async function runDeletions(batch) {
+  const current = client;
+  const isCurrent = () => current === client;
+  const leavesSelected = new Set(selectedChats().map((chat) => chat.id));
+  const pending = new Set(batch.map((chat) => chat.id));
+  const removed = new Set();
+  const changed = new Map();
+  let cleared = 0;
+  let denied = 0;
+  let stopped = "";
+  setBusy(true);
+  results.replaceChildren();
+  results.hidden = false;
+
+  try {
+    for (const [index, chat] of batch.entries()) {
+      if (!isCurrent()) return;
+      status.textContent = "Deleting or clearing for you (" + (index + 1) + "/" + batch.length + ")…";
+      try {
+        await deleteForMe(current, chat, isCurrent);
+        if (!isCurrent()) return;
+        if (clearsHistoryOnly(chat)) {
+          cleared++;
+          changed.set(chat.id, "Your copy of the history was cleared");
+          appendListItem(results, "Cleared your history for " + chat.label);
+        } else {
+          removed.add(chat.id);
+          appendListItem(results, "Deleted for you · " + chat.label);
+        }
+      } catch (error) {
+        if (!isCurrent()) return;
+        if (!deletionDenied.has(error?.text)) {
+          stopped = describeError(error, "Deletion paused after a Telegram error. Scan again to check the results.");
+          appendListItem(results, "Couldn’t confirm deletion for " + chat.label + ". " + stopped);
+          break;
+        }
+        denied++;
+        changed.set(chat.id, "Telegram declined deletion");
+        appendListItem(results, "Telegram declined deletion for " + chat.label);
+      }
+      pending.delete(chat.id);
+      if (index + 1 < batch.length) await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    if (!isCurrent()) return;
+
+    const update = (entries) => entries.filter((chat) => !removed.has(chat.id)).map((chat) => {
+      const blocked = changed.get(chat.id);
+      return blocked ? { ...chat, blocked, deletePeer: null } : chat;
+    });
+    unavailable = update(unavailable);
+    inactiveDirect = update(inactiveDirect);
+    renderScan(leavesSelected, pending);
+    status.textContent = "Deleted for you " + removed.size + " · Cleared " + cleared +
+      (denied ? " · Declined " + denied : "") +
+      (stopped ? " · Pending " + pending.size + ". " + stopped : ".");
+  } finally {
+    setBusy(false);
+  }
+}
 
 signOutButton.addEventListener("click", async () => {
   if (busy || !client) return;
