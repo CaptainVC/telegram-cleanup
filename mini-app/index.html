@@ -13,7 +13,7 @@
   <main>
     <header>
       <h1>Telegram cleanup</h1>
-      <p>Find trading-related channels and groups, then choose which to leave.</p>
+      <p>Review spam and trading matches, and check for unavailable chats.</p>
     </header>
 
     <section id="sign-in" aria-labelledby="sign-in-title">
@@ -36,7 +36,14 @@
         <label>API ID <input id="api-id" inputmode="numeric" required pattern="[0-9]+"></label>
         <label>API hash <input id="api-hash" type="password" autocomplete="off" spellcheck="false" required pattern="[0-9a-fA-F]{32}"></label>
         <p class="hint">Use your app credentials from <a href="https://my.telegram.org/apps" target="_blank" rel="noopener noreferrer">my.telegram.org</a>.</p>
-        <label>Phone number <input id="phone" type="tel" autocomplete="off" required placeholder="+91 12345 67890"></label>
+        <div class="phone-fields">
+          <label>Country code
+            <input id="country-code" type="tel" inputmode="tel" autocomplete="tel-country-code" value="+91">
+          </label>
+          <label>Phone number
+            <input id="phone" type="tel" inputmode="tel" autocomplete="tel-national" required placeholder="98765 43210">
+          </label>
+        </div>
         <button type="submit">Send login code</button>
       </form>
 
@@ -70,9 +77,17 @@
       </details>
       <div id="review" hidden>
         <h2 id="match-count"></h2>
-        <p>The score reflects keyword matches in chat names. Review each chat before leaving.</p>
+        <p>Review keyword matches and Telegram flags before leaving.</p>
+        <div class="actions">
+          <button id="select-all" class="secondary">Select all</button>
+          <button id="review-selected" disabled>Review selected chats</button>
+        </div>
         <ul id="matches" class="matches"></ul>
-        <button id="review-selected" disabled>Review selected chats</button>
+      </div>
+      <div id="unavailable" hidden>
+        <h2 id="unavailable-count">Unavailable chats</h2>
+        <p>These entries are still visible in your Telegram chat list.</p>
+        <ul id="unavailable-chats" class="matches"></ul>
       </div>
     </section>
 
@@ -80,8 +95,8 @@
   </main>
 
   <dialog id="confirm" aria-labelledby="confirm-title">
-    <h2 id="confirm-title">Leave these chats?</h2>
-    <p>To rejoin a private chat later, you may need an invite.</p>
+    <h2 id="confirm-title">Leave selected chats?</h2>
+    <p>Keep the Mini App open while the batch runs. You may need an invite to rejoin a private chat.</p>
     <ul id="confirmation-list"></ul>
     <form method="dialog" class="actions">
       <button value="cancel" class="secondary" autofocus>Go back</button>

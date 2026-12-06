@@ -145,9 +145,16 @@ one instance at a time and stop it before using the CLI with the same session.
 ## Telegram Mini App
 
 The Mini App runs in Telegram’s in-app browser. It connects directly to Telegram
-to scan your chats using the shared keyword list. Review the matches, select
-the chats you want to leave, and confirm the selection. You can do this from
-your phone.
+to scan your regular and archived chats. It uses shared spam and trading
+keywords and flags returned by Telegram. Review the matches, select as many as
+you want or use **Select all**, then confirm. Keep the app open while it leaves
+the selected chats one at a time. If Telegram pauses the batch, the remaining
+chats stay selected for review.
+
+The app lists banned, inaccessible, removed, migrated, and inactive chats when
+Telegram still returns those entries in your chat list. You can review their
+status alongside the matches. Entries Telegram has already removed from your
+chat list are unavailable to the scanner.
 
 The public site serves the app files. By default, the session lives in memory.
 After signing in, you can choose **Save sign-in on this phone**. The app encrypts
@@ -181,7 +188,8 @@ you control.
 4. Use your API ID and hash from [my.telegram.org/apps](https://my.telegram.org/apps).
    If you have never created app credentials, open **API development tools** in
    Safari and create an app. Then enter the API ID, API hash, and phone number
-   in the Mini App. If the login code arrives in the Telegram service chat,
+   in the Mini App. The country code defaults to India (+91) and can be edited.
+   If the login code arrives in the Telegram service chat,
    minimize the Mini App to read it and return to the minimized app. Enter the
    code and any two-step verification password in the Mini App form.
 

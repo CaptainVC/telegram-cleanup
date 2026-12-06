@@ -67,3 +67,8 @@ button.danger { background: var(--danger); }
 
 #remember, #forget-sign-in { margin-top: 1rem; }
 summary { color: var(--ink); cursor: pointer; font-weight: 550; }
+
+.phone-fields { display: grid; grid-template-columns: 7.25rem minmax(0, 1fr); gap: .65rem; }
+#unavailable { margin-top: 1.3rem; }
+#unavailable-chats li { padding: .65rem .15rem; overflow-wrap: anywhere; }
+#confirmation-list { max-height: 40vh; overflow: auto; }
