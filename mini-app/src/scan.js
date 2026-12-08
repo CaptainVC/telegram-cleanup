@@ -135,8 +135,9 @@ function reviewChat(dialog, id, chat, lastActivity) {
   return { id, label, score, reasons: [...flags, ...reasons], flagged: flags.length > 0, matched, lastActivity };
 }
 
-export async function scanChats(client) {
+export async function scanChats(client, onProgress) {
   const reviewed = new Map();
+  const checked = new Set();
   const knownActivity = new Map();
   const cutoff = oneYearAgo();
   const visitedOffsets = new Set();
@@ -155,6 +156,7 @@ export async function scanChats(client) {
     const dates = indexActivity(page.messages);
     for (const dialog of dialogs) {
       const id = getMarkedPeerId(dialog.peer);
+      checked.add(id);
       const latest = Math.max(
         knownActivity.get(id) ?? 0, dates.get(id + ":" + dialog.topMessage) ?? 0,
       );
@@ -172,6 +174,7 @@ export async function scanChats(client) {
         reviewed.delete(id);
       }
     }
+    onProgress?.(checked.size);
     if (page._ !== "messages.dialogsSlice" || !dialogs.length) break;
     const next = findNextOffset(dialogs, peers, dates);
     const key = next && next.id + ":" + next.message;
@@ -192,5 +195,5 @@ export async function scanChats(client) {
     else matches.push(chat);
   }
   matches.sort((a, b) => Number(b.flagged) - Number(a.flagged) || b.score - a.score);
-  return { matches, unavailable, inactiveDirect, incomplete };
+  return { matches, unavailable, inactiveDirect, incomplete, checked: checked.size };
 }

@@ -3,68 +3,92 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' wss://*.web.telegram.org; img-src 'self'; worker-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; connect-src 'self' wss://*.web.telegram.org; img-src 'self'; worker-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
   <title>Telegram cleanup</title>
   <link rel="stylesheet" href="./src/style.css">
   <script type="module" src="./src/boot.js"></script>
 </head>
 <body>
-  <p id="boot-status" role="status" hidden></p>
-  <main id="app" hidden>
-    <header>
-      <h1>Telegram cleanup</h1>
-      <p>Review spam and trading matches, inactive conversations, and unavailable chats.</p>
+  <p id="boot-status" class="layout" role="status" hidden></p>
+  <main id="app" class="layout" hidden>
+    <header class="masthead">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i></span>Telegram Cleanup</div>
     </header>
 
-    <section id="sign-in" aria-labelledby="sign-in-title">
-      <h2 id="sign-in-title">Connect your account</h2>
-      <p id="sign-in-description">Sign-in goes directly from this device to Telegram.</p>
-      <div id="saved-sign-in" hidden>
-        <form id="unlock">
-          <label>Unlock password
-            <input id="unlock-password" name="password" type="password" autocomplete="current-password" required maxlength="256">
-          </label>
-          <button type="submit">Unlock</button>
-        </form>
-        <details id="forget-sign-in">
-          <summary>Forgot your unlock password?</summary>
-          <p>You can remove this copy and sign in again. To revoke the old login, use Telegram Settings → Devices.</p>
-          <button id="forget" type="button" class="secondary">Remove saved sign-in</button>
-        </details>
+    <section class="hero" aria-labelledby="hero-heading">
+      <div class="hero-copy">
+        <h1 id="hero-heading">
+          <span class="headline-line"><span>Clear some</span></span>
+          <em class="headline-line"><span>space.</span></em>
+        </h1>
+        <p>Find suspected spam and chats that have gone quiet. Decide what to keep, leave, or delete.</p>
+        <button class="scan-button" id="scan" type="button" hidden>
+          <span id="scan-label">Scan chats</span>
+          <span class="button-arrow" aria-hidden="true"></span>
+        </button>
       </div>
-      <form id="credentials" autocomplete="off">
-        <label>API ID <input id="api-id" inputmode="numeric" required pattern="[0-9]+"></label>
-        <label>API hash <input id="api-hash" type="password" autocomplete="off" spellcheck="false" required pattern="[0-9a-fA-F]{32}"></label>
-        <p class="hint">Use your app credentials from <a href="https://my.telegram.org/apps" target="_blank" rel="noopener noreferrer">my.telegram.org</a>.</p>
-        <div class="phone-fields">
-          <label>Country code
-            <input id="country-code" type="tel" inputmode="tel" autocomplete="tel-country-code" value="+91">
-          </label>
-          <label>Phone number
-            <input id="phone" type="tel" inputmode="tel" autocomplete="tel-national" required placeholder="98765 43210">
-          </label>
+      <figure class="instrument" id="instrument" data-state="idle" aria-labelledby="instrument-title" hidden>
+        <div class="instrument-grid" aria-hidden="true"></div>
+        <canvas id="scope" aria-hidden="true"></canvas>
+        <div class="instrument-top">
+          <span id="instrument-title">Chat scan</span>
+          <span class="live-state"><span aria-hidden="true"></span><span id="scope-state">Standby</span></span>
         </div>
-        <button type="submit">Send login code</button>
-      </form>
+        <div class="instrument-ends" aria-hidden="true"><i></i><i></i></div>
+        <figcaption class="instrument-bottom">
+          <div><strong id="scan-counter">000</strong><span>chats checked</span></div>
+          <progress id="scan-meter" max="1" value="0" aria-hidden="true"></progress>
+        </figcaption>
+      </figure>
+      <section id="sign-in" aria-labelledby="sign-in-title">
+        <h2 id="sign-in-title">Connect your account</h2>
+        <p id="sign-in-description">Sign-in goes directly from this device to Telegram.</p>
+        <div id="saved-sign-in" hidden>
+          <form id="unlock">
+            <label>Unlock password
+              <input id="unlock-password" name="password" type="password" autocomplete="current-password" required maxlength="256">
+            </label>
+            <button type="submit">Unlock</button>
+          </form>
+          <details id="forget-sign-in">
+            <summary>Forgot your unlock password?</summary>
+            <p>You can remove this copy and sign in again. To revoke the old login, use Telegram Settings → Devices.</p>
+            <button id="forget" type="button" class="secondary">Remove saved sign-in</button>
+          </details>
+        </div>
+        <form id="credentials" autocomplete="off">
+          <label>API ID <input id="api-id" inputmode="numeric" required pattern="[0-9]+"></label>
+          <label>API hash <input id="api-hash" type="password" autocomplete="off" spellcheck="false" required pattern="[0-9a-fA-F]{32}"></label>
+          <p class="hint">Use your app credentials from <a href="https://my.telegram.org/apps" target="_blank" rel="noopener noreferrer">my.telegram.org</a>.</p>
+          <div class="phone-fields">
+            <label>Country code
+              <input id="country-code" type="tel" inputmode="tel" autocomplete="tel-country-code" value="+91">
+            </label>
+            <label>Phone number
+              <input id="phone" type="tel" inputmode="tel" autocomplete="tel-national" required placeholder="98765 43210">
+            </label>
+          </div>
+          <button type="submit">Send login code</button>
+        </form>
 
-      <form id="prompt" autocomplete="off" hidden>
-        <label><span id="prompt-label"></span><input id="answer" autocomplete="off" required></label>
-        <div class="actions">
-          <button type="submit">Continue</button>
-          <button type="button" id="cancel-login" class="secondary">Cancel</button>
-        </div>
-      </form>
+        <form id="prompt" autocomplete="off" hidden>
+          <label><span id="prompt-label"></span><input id="answer" autocomplete="off" required></label>
+          <div class="actions">
+            <button type="submit">Continue</button>
+            <button type="button" id="cancel-login" class="secondary">Cancel</button>
+          </div>
+        </form>
+      </section>
     </section>
 
     <p id="status" role="status" aria-live="polite"></p>
     <ul id="results" class="results" hidden></ul>
 
     <section id="cleanup" aria-label="Cleanup" hidden>
-      <div class="actions">
-        <button id="scan">Scan chats</button>
-        <button id="lock" class="secondary" hidden>Lock</button>
-        <button id="sign-out" class="secondary">Sign out</button>
+      <div class="actions account-actions">
+        <button id="lock" type="button" class="secondary" hidden>Lock</button>
+        <button id="sign-out" type="button" class="secondary">Sign out</button>
       </div>
       <details id="remember" hidden>
         <summary>Save sign-in on this phone</summary>
@@ -76,27 +100,31 @@
           <button type="submit">Save encrypted sign-in</button>
         </form>
       </details>
-      <div id="scan-views" class="actions" aria-label="Scan results" hidden>
-        <button id="show-matches" class="secondary" type="button" aria-pressed="true">Matches</button>
-        <button id="show-inactive" class="secondary" type="button" aria-pressed="false">Inactive</button>
-      </div>
-      <p id="view-description" hidden></p>
-      <div id="review" hidden>
-        <h2 id="match-count"></h2>
-        <div class="actions">
-          <button id="select-all" class="secondary">Select all</button>
-          <button id="review-selected" disabled>Review selected chats</button>
+      <div id="scan-results" class="scan-results" hidden>
+        <h2 id="scan-results-heading" tabindex="-1">Scan results</h2>
+        <div id="scan-views" class="tabs" role="group" aria-label="Scan results" data-view="matches">
+          <span class="tab-indicator" aria-hidden="true"></span>
+          <button id="show-matches" class="secondary" type="button" aria-pressed="true">Matches</button>
+          <button id="show-inactive" class="secondary" type="button" aria-pressed="false">Inactive</button>
+          <button id="show-unavailable" class="secondary" type="button" aria-pressed="false">Unavailable</button>
         </div>
-        <ul id="matches" class="matches"></ul>
-      </div>
-      <div id="unavailable" hidden>
-        <h2 id="unavailable-count">Unavailable chats</h2>
-        <p id="unavailable-description">These entries are still visible in your Telegram chat list.</p>
-        <div class="actions" id="deletion-actions" hidden>
-          <button id="select-deletions" type="button" class="secondary">Select all here</button>
-          <button id="review-deletions" type="button" class="danger" disabled>Review deletion</button>
+        <p id="view-description"></p>
+        <div id="review" hidden>
+          <h3 id="match-count"></h3>
+          <div class="actions">
+            <button id="select-all" class="secondary">Select all</button>
+            <button id="review-selected" disabled>Review selected chats</button>
+          </div>
+          <ul id="matches" class="matches"></ul>
         </div>
-        <ul id="unavailable-chats" class="matches"></ul>
+        <div id="unavailable" hidden>
+          <h3 id="unavailable-count">Unavailable chats</h3>
+          <div class="actions" id="deletion-actions" hidden>
+            <button id="select-deletions" type="button" class="secondary">Select all here</button>
+            <button id="review-deletions" type="button" class="danger" disabled>Review deletion</button>
+          </div>
+          <ul id="unavailable-chats" class="matches"></ul>
+        </div>
       </div>
     </section>
 
@@ -104,13 +132,16 @@
   <noscript>Enable JavaScript to run the cleanup on this device.</noscript>
 
   <dialog id="confirm" aria-labelledby="confirm-title">
-    <h2 id="confirm-title">Leave selected chats?</h2>
-    <p id="confirm-description">Keep the Mini App open while the batch runs. You may need an invite to rejoin a private chat.</p>
-    <ul id="confirmation-list"></ul>
-    <form method="dialog" class="actions">
-      <button value="cancel" class="secondary" autofocus>Go back</button>
-      <button id="confirm-action" value="leave" class="danger">Leave selected chats</button>
-    </form>
+    <div class="sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <h2 id="confirm-title">Leave selected chats?</h2>
+      <p id="confirm-description">Keep the Mini App open while the batch runs. You may need an invite to rejoin a private chat.</p>
+      <ul id="confirmation-list"></ul>
+      <form method="dialog" class="actions">
+        <button value="cancel" class="secondary" autofocus>Go back</button>
+        <button id="confirm-action" value="leave" class="danger">Leave selected chats</button>
+      </form>
+    </div>
   </dialog>
 </body>
 </html>
